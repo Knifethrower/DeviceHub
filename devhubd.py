@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.18.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.18.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -1425,10 +1425,15 @@ def verdict(dev, lk):
     return "active" if idle < 15 * 60 else "idle"
 
 
+# a waiter polls every 3 s; one stalled poll (a busy hub or WSL, up to the client's 60 s timeout) must not cost it
+# its place, so the grace is longer than that timeout. A waiter that really quit drops out after this long.
+QUEUE_GRACE = 180
+
+
 def prune_queue(dev):
-    """Waiters drop out 45 s after their last poll; an offer reservation or a place kept while a session decides
+    """Waiters drop out QUEUE_GRACE s after their last poll; an offer reservation or a place kept while a session decides
     on an offer lasts until its 'until'."""
-    q = [e for e in H.queues.get(dev, []) if now() - e["seen"] < 45 or e.get("until", 0) > now()]
+    q = [e for e in H.queues.get(dev, []) if now() - e["seen"] < QUEUE_GRACE or e.get("until", 0) > now()]
     if q:
         H.queues[dev] = q
     else:
@@ -1702,7 +1707,9 @@ def do_acquire(dev, c, body):
         q = prune_queue(dev)
         need = str(body.get("need") or "").strip()[:200]
         offline = not c.get("ui") and rt(dev)["online"] is False
-        if lk or (q and not same(q[0], c) and not take):
+        # a waiter that hasn't polled for 30 s keeps its place but doesn't block a free device for the others
+        live = [e for e in q if now() - e["seen"] < 30 or e.get("until", 0) > now() or same(e, c)]
+        if lk or (live and not same(live[0], c) and not take):
             if wait:
                 moved = wait_or_move(dev, d, c, purpose, need, offline and not lk)
                 if moved:
@@ -1715,9 +1722,9 @@ def do_acquire(dev, c, body):
             if lk:
                 return {"ok": False, "status": "busy", "msg": busy_text(d, lk) + (" - you are #%d in line" % pos if pos else "") + hint,
                         "lock": lock_public(dev, lk)}
-            why = ("came online and is held for %s (waiting longest) until %s" % (q[0]["name"], hm(q[0]["until"]))
-                   if q[0].get("offer_from") else
-                   "is %s but %s is waiting first" % ("offline" if offline else "free", q[0]["name"]))
+            why = ("came online and is held for %s (waiting longest) until %s" % (live[0]["name"], hm(live[0]["until"]))
+                   if live[0].get("offer_from") else
+                   "is %s but %s is waiting first" % ("offline" if offline else "free", live[0]["name"]))
             return {"ok": False, "status": "queued",
                     "msg": "%s %s%s%s" % (dname(d), why, " - you are #%d" % pos if pos else "", hint)}
         if offline:
@@ -3328,6 +3335,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def dispatch(self, method):
+        t0 = time.time()
+        try:
+            self.dispatch2(method)
+        finally:
+            took = time.time() - t0
+            path = self.path.split("?")[0]
+            # calls that should be quick (lock, state, authorize, ...): a slow one means the hub stalled, and a
+            # waiting acquire whose poll stalls past the queue's grace loses its place
+            if took > 10 and not any(path.startswith(x) for x in SLOW_OK):
+                log("slow request: %s %s took %.1f s" % (method, path, took))
+
+    def dispatch2(self, method):
         try:
             n = int(self.headers.get("Content-Length") or 0)
             u = urllib.parse.urlsplit(self.path)
@@ -3390,6 +3409,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.reply(500, "application/json", json.dumps({"ok": False, "error": "internal error (see data/devhubd.log)"}).encode())
             except OSError:
                 pass
+
+
+# endpoints that may take long by design (copies, installs, screenshots, commands, live views)
+SLOW_OK = ("/api/devices/", "/api/jobs/", "/shots/", "/api/run", "/api/push", "/api/pull", "/api/fs")
 
 
 def with_notices(c, res, channel=None):

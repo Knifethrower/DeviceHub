@@ -293,9 +293,22 @@ def c_acquire(a):
     wait_s = parse_secs(a.wait) if a.wait else 0
     end = time.time() + wait_s
     last, asked, moves = None, a.dev, 0
+    stalls = 0
     while True:
         body["wait"] = bool(wait_s)
-        r = call("POST", "/api/lock/acquire", body)
+        try:
+            r = call("POST", "/api/lock/acquire", body)
+        except HubDown as e:
+            # a busy hub (or WSL) can leave one poll unanswered; the hub keeps a waiter's place for 3 minutes, so
+            # keep asking instead of giving up (or starting a second hub)
+            if not wait_s or time.time() >= end or stalls >= 20:
+                raise
+            stalls += 1
+            if stalls == 1:
+                print("DeviceHub did not answer (%s) - still waiting" % e, file=sys.stderr)
+            time.sleep(3)
+            continue
+        stalls = 0
         notices(r)
         if r.get("ok"):
             print(r["msg"])
@@ -938,6 +951,17 @@ def c_start(a):
     if up(0):
         print("DeviceHub already running: " + url(), file=sys.stderr)
         return 0
+    import socket
+    try:        # something holds the port: that hub is busy, not gone; a second one could only fail to listen
+        socket.create_connection(("127.0.0.1", PORT), 3).close()
+        if up(30):
+            print("DeviceHub is running (it was slow to answer): " + url(), file=sys.stderr)
+            return 0
+        print("DeviceHub is running on port %d but not answering; see %s" % (PORT, os.path.join(DATA, "devhubd.log")),
+              file=sys.stderr)
+        return 3
+    except OSError:
+        pass
     # Installed as a systemd service (setup/install.sh): that service is the hub. It may be restarting right now; a
     # loose copy started here would take its port and keep the service from coming back (it did: 2026-11-07).
     svc = ["systemctl"] if not IS_WIN else ["wsl.exe", "-u", "root", "-e", "systemctl"]
@@ -1266,7 +1290,7 @@ def main(argv):
         if a.fn in (c_start, c_stop) or os.environ.get("DEVHUB_NO_AUTOSTART"):
             print("DeviceHub is not running (%s). Start it: devhub start" % e, file=sys.stderr)
             return 3
-    print("[DeviceHub] server was not running: starting it", file=sys.stderr)
+        print("[DeviceHub] no answer from the server (%s): checking it" % e, file=sys.stderr)
     if c_start(a) != 0:
         return 3
     try:

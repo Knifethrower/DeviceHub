@@ -6,6 +6,14 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.18.1 (2026-12-02)
+- Waiting in line survives a busy hub. A queued `devhub acquire --wait` that got no answer to one poll (WSL under
+  heavy load: up to the client's 60 s timeout) lost its place after 45 s, then took the unanswered call for a hub
+  that had stopped, tried to start a second one (which only logged "local presets" and quit: it looked like the hub
+  restarting) and gave up. Now the waiter keeps asking, the hub keeps its place for 3 minutes, and a waiter silent
+  for 30 s no longer holds up a free device for the ones behind it. `devhub start` never starts a second hub while
+  one holds the port. Calls that should be quick (locks, state) and took over 10 s are logged as "slow request".
+
 ## 1.18.0 (2026-11-28)
 - FPS graphs (live and a session's) also draw CPU (all cores), the followed program's CPU (% of one core), memory
   used (% of total) and temperature on a second axis, with a checkbox per line to show or hide it (remembered in the

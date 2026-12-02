@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lock rules that need no device: the hold limit and --release-on-exit. Run on Linux/WSL: python3 tests/locks.py"""
+"""Lock rules that need no device: the hold limit, --release-on-exit and the waiting line. Run on Linux/WSL: python3 tests/locks.py"""
 import os, sys, tempfile
 
 os.environ["DEVHUB_DATA"] = tempfile.mkdtemp()
@@ -82,5 +82,25 @@ expect("job ended, clean, --release-on-exit: released", job_ended(True, True), N
 expect("job ended without the flag: the holder is asked", job_ended(False, True)["state"], "check")
 expect("job ended, app left open: the holder is asked", job_ended(True, True, {"name": "x", "rss": 1})["state"], "check")
 expect("job never seen running: the holder is asked, no release", job_ended(True, False)["state"], "check")
+
+
+def free_with_waiter(seen_ago):
+    """The device is free; agent-b is in line, last heard from seen_ago s ago. agent-c asks with --wait."""
+    setup(0, waiter=True)
+    h.H.locks = {}
+    h.H.devices[DEV]["approval"] = "off"
+    h.H.queues[DEV][0]["seen"] = h.now() - seen_ago
+    return h.do_acquire(DEV, {"session": "c", "name": "agent-c"}, {"purpose": "z", "wait": True})
+
+
+expect("waiter heard from 20 s ago goes first", free_with_waiter(20).get("status"), "queued")
+r = free_with_waiter(90)
+expect("waiter silent 90 s doesn't block a free device", r.get("ok"), True)
+expect("... but keeps its place in line", [e["session"] for e in h.H.queues.get(DEV, [])], ["b"])
+setup(0, waiter=True)
+h.H.queues[DEV][0]["seen"] = h.now() - 120
+expect("a poll stalled 2 min keeps the place", len(h.prune_queue(DEV)), 1)
+h.H.queues[DEV][0]["seen"] = h.now() - 200
+expect("a waiter gone 3+ min drops out", len(h.prune_queue(DEV)), 0)
 
 print("PASS (%d checks)" % checks)
