@@ -6,6 +6,12 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.19.0 (2026-12-05)
+- Devices stay awake between sessions' steps: DeviceHub keeps a device from dimming or sleeping for `awake_after_min`
+  (30) minutes after its lock ends, and the whole time it is on the charger (`awake_plugged`, on), not only while it
+  is locked. Sessions that release between steps, or release with a game still running, let the TrimUI Smart Pro
+  fall asleep within 15 minutes. Both are in Settings. Out of service devices sleep as usual.
+
 ## 1.18.1 (2026-12-02)
 - Waiting in line survives a busy hub. A queued `devhub acquire --wait` that got no answer to one poll (WSL under
   heavy load: up to the client's 60 s timeout) lost its place after 45 s, then took the unanswered call for a hub

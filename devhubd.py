@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.18.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.19.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -60,7 +60,9 @@ DEFAULT_SETTINGS = {
     "stale_release_min": 30,       # ...after being stale this long
     "idle_release_min": 30,        # ...and the holder idle this long
     "watch_extend_min": 10,        # a running watched job keeps the lease this far ahead
-    "hold_limit_min": 60,          # no more renewals after holding this long while others wait (0 = off)
+    "hold_limit_min": 60,
+    "awake_after_min": 30,         # keep a device awake this long after its lock ends (sessions release between steps)
+    "awake_plugged": True,         # keep a device awake the whole time it is on the charger          # no more renewals after holding this long while others wait (0 = off)
     "status_interval_s": 60,
     "toasts": True,                # Windows notifications for things that need the user
     "approval_timeout_min": 10,    # 'auto' approval: a session's request counts as yes after this long
@@ -1125,7 +1127,9 @@ def fe_up(d, st):
     return bool(st.get("fe") or (d.get("fe_alt") and st.get("fealt")))
 
 
-# Keep a locked device awake: an agent's test sends no input, so the CFW would dim the screen and put it to sleep.
+# Keep a device awake while it is locked, for awake_after_min after its lock ends (sessions release between steps and
+# may leave a game running), and while it is on the charger (awake_plugged): an agent's test sends no input, so the
+# CFW would dim the screen and put it to sleep. A device out of service sleeps as usual.
 # Per CFW: the name the keep-awake process runs under, and a pause file it holds.
 #   muOS: idle.sh stops display dimming and sleep while a process from its watch list runs; "muxcredits" is the one
 #         nothing else looks for (only a factory reset runs the real one).
@@ -1163,7 +1167,11 @@ def keep_awake(dev, d=None):
         return
     r = rt(dev)
     lk = H.locks.get(dev)
-    want = bool(lk and lk.get("state") in ("held", "check"))    # a stale lock's holder is idle: let it sleep
+    st = r.get("status") or {}
+    want = not d.get("oos") and bool(
+        (lk and lk.get("state") in ("held", "check"))                 # a stale lock's holder is idle
+        or (not lk and now() - r.get("released_at", 0) < H.settings.get("awake_after_min", 0) * 60)
+        or (H.settings.get("awake_plugged") and st.get("plugged")))
     if want == bool(r.get("awake_at")) and (not want or now() - r["awake_at"] < AWAKE_SECS / 2.5):
         return
     try:
@@ -1864,7 +1872,8 @@ def release_lock(dev, why, by=None, notify_holder=False):
         save_state()
     if not lk:
         return None
-    threading.Thread(target=keep_awake, args=(dev,), daemon=True).start()     # the device may sleep again
+    rt(dev)["released_at"] = now()
+    threading.Thread(target=keep_awake, args=(dev,), daemon=True).start()     # awake_after_min, then it may sleep
     threading.Thread(target=sync_device, args=(dev,), daemon=True).start()  # the holder's writes reach the card
     s = H.rt.get(dev, {}).get("input")
     if s is not None:      # the next holder starts with no virtual gamepad plugged in

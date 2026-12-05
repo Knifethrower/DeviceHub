@@ -103,4 +103,29 @@ expect("a poll stalled 2 min keeps the place", len(h.prune_queue(DEV)), 1)
 h.H.queues[DEV][0]["seen"] = h.now() - 200
 expect("a waiter gone 3+ min drops out", len(h.prune_queue(DEV)), 0)
 
+
+def awake(locked, released_ago=None, plugged=False, oos=False):
+    """Whether keep_awake asks the device to stay awake (it sends SECS > 0)."""
+    setup(5, waiter=False)
+    if not locked:
+        h.H.locks = {}
+    d = h.H.devices[DEV]
+    d.update(cfw="Knulli", oos=oos)
+    r = h.rt(DEV)
+    r.update(awake_at=0, status={"plugged": plugged})
+    r.pop("released_at", None)
+    if released_ago is not None:
+        r["released_at"] = h.now() - released_ago
+    sent = []
+    h.ssh_run = lambda d, cmd, inp=b"", timeout=0: (sent.append(b"SECS=0" not in inp), (0, b"", b""))[1]
+    h.keep_awake(DEV)
+    return bool(sent and sent[0])
+
+
+expect("locked: awake", awake(True), True)
+expect("released 10 min ago: still awake", awake(False, 600), True)
+expect("released 40 min ago, off the charger: may sleep", awake(False, 2400), False)
+expect("on the charger: awake", awake(False, 2400, plugged=True), True)
+expect("out of service: may sleep", awake(True, plugged=True, oos=True), False)
+
 print("PASS (%d checks)" % checks)
