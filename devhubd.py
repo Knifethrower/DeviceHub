@@ -11,7 +11,7 @@ API never returns them. At rest they are encrypted: with Windows DPAPI (the Wind
 with openssl and a key file only this user can read (data/secret.key) on Linux.
 """
 import base64, collections, errno, hashlib, http.server, io, json, os, re, secrets, shlex, shutil, signal, socket
-import posixpath, queue, struct, subprocess, sys, threading, time, traceback, urllib.parse, zipfile, zlib
+import gzip, posixpath, queue, struct, subprocess, sys, threading, time, traceback, urllib.parse, zipfile, zlib
 try:                                    # fast frame conversion; without it screenshots and the live view
     import numpy as np                  # use the plain-Python fallbacks below (slower, same results)
 except Exception:
@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.19.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.19.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -2421,6 +2421,20 @@ def save_shot(dev, png):
 
 
 def screenshot(dev, d):
+    """Tries the capture routes in turn (grim, kmsgrab, DRM read, /dev/fb0). The one that worked is tried first
+    next time (for 10 minutes): the routes before it cost a second or more per shot on a device where they always
+    fail."""
+    r = rt(dev)
+    last = r.get("shot_route") if now() - r.get("shot_route_at", 0) < 600 else None   # re-check now and then
+    if last in ("kms", "drm", "fb"):
+        try:
+            shot = (kms_screenshot(dev, d, quiet=True) if last == "kms" else drm_screenshot(dev, d) if last == "drm"
+                    else fb_screenshot(dev, d))
+        except ApiError:
+            shot = None
+        if shot:
+            return shot
+    r["shot_route"] = None
     rc, png, err = ssh_run(d, "sh -s", inp=GRIM_SH.encode(), timeout=60)
     if rc == 0 and png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 33:
         w, h = struct.unpack(">II", png[16:24])
@@ -2432,6 +2446,10 @@ def screenshot(dev, d):
     shot = kms_screenshot(dev, d)
     if shot:
         return shot
+    return fb_screenshot(dev, d)
+
+
+def fb_screenshot(dev, d):
     rc, out, err = ssh_run(d, "cd /sys/class/graphics/fb0 && echo $(cat virtual_size) $(cat bits_per_pixel) "
                               "$(cat stride 2>/dev/null || echo 0) $(cat pan 2>/dev/null || echo 0,0) $(head -n1 modes 2>/dev/null)",
                            timeout=10)
@@ -2447,12 +2465,20 @@ def screenshot(dev, d):
     if bpp not in (16, 24, 32):
         raise ApiError(500, "framebuffer is %d bpp: not supported" % bpp)
     sudo = "" if d["user"] == "root" else "sudo -n "
-    rc, raw, err = ssh_run(d, "%sdd if=/dev/fb0 bs=%d skip=%d count=%d 2>/dev/null" % (sudo, stride, pan_y, h), timeout=60)
+    # gzip on the device: a 1280x720 frame is 3.7 MB raw, seconds over a handheld's Wi-Fi
+    rc, raw, err = ssh_run(d, "%sdd if=/dev/fb0 bs=%d skip=%d count=%d 2>/dev/null | "
+                              "if command -v gzip >/dev/null; then gzip -c; else cat; fi" % (sudo, stride, pan_y, h), timeout=60)
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError):
+            raise ApiError(500, "framebuffer read came back damaged")
     if len(raw) < stride * (h - 1) + w * bpp // 8:
         raise ApiError(500, "framebuffer read came back short (%d bytes): %s" % (len(raw), err.decode("utf-8", "replace").strip()[-200:]))
     if raw.count(raw[:1]) == len(raw):
         raise ApiError(500, "the framebuffer is blank and the display could not be read directly (no grim, no ffmpeg "
                             "kmsgrab, no python3 + sudo for the DRM read)")
+    rt(dev).update(shot_route="fb", shot_route_at=now())
     return save_raw_shot(dev, d, raw, w, h, stride, bpp)
 
 
@@ -2472,7 +2498,7 @@ rm -f "$E" "$E.raw"
 """
 
 
-def kms_screenshot(dev, d):
+def kms_screenshot(dev, d, quiet=False):
     try:
         rc, out, err = ssh_run(d, "sh -s", inp=KMS_SH.encode(), timeout=60)
     except subprocess.TimeoutExpired:
@@ -2482,8 +2508,12 @@ def kms_screenshot(dev, d):
     if rc == 0 and m:
         w, h = int(m.group(1)), int(m.group(2))
         if w * h and len(raw) >= w * h * 4 and raw.count(raw[:1]) != len(raw):
+            rt(dev).update(shot_route="kms", shot_route_at=now())
             return save_raw_shot(dev, d, raw, w, h, w * 4, 32)
-    log("screenshot", dev, "kmsgrab failed: %s %s" % (head[:60], err.decode("utf-8", "replace").strip()[-160:]))
+    if quiet:
+        return None
+    if rc != 3 and not (rc == 0 and head.startswith(b"KMS 0x0")):
+        log("screenshot", dev, "kmsgrab failed: %s %s" % (head[:60], err.decode("utf-8", "replace").strip()[-160:]))
     return drm_screenshot(dev, d)
 
 
@@ -2504,7 +2534,7 @@ res = bytearray(struct.pack("QI4x", ids.buffer_info()[0], n)); fcntl.ioctl(fd, I
 # every plane that shows a buffer. A device with two outputs (RG552: panel + HDMI) has a second plane that may hold
 # old console text, so the plane matching the device's own screen size (argv, either orientation) wins, then the
 # biggest plane that has any content
-want = tuple(int(x) for x in sys.argv[1:3]) if len(sys.argv) > 2 else ()
+want = tuple(int(x) for x in sys.argv[1:3]) if len(sys.argv) > 2 and sys.argv[1] != "-" else ()
 best = None
 for pid in ids:
     p = bytearray(struct.pack("6IQ", pid, 0, 0, 0, 0, 0, 0)); fcntl.ioctl(fd, IOWR(0xB6, 32), p)
@@ -2526,26 +2556,33 @@ for pid in ids:
 if not best:
     sys.exit("no readable framebuffer on the display")
 _, w, h, pitch, bpp, data = best
-sys.stdout.buffer.write(b"DRM %d %d %d %d\n" % (w, h, pitch, bpp) + data)
+# zlib level 1 on the device: a 1280x720 frame is 3.7 MB raw, a few seconds over a handheld's Wi-Fi
+import zlib
+sys.stdout.buffer.write(b"DRMZ %d %d %d %d\n" % (w, h, pitch, bpp) + zlib.compress(data, 1))
 '''
 
 
 def drm_screenshot(dev, d):
     sh = ('command -v python3 >/dev/null || exit 3\nS=""; [ "$(id -u)" = 0 ] || { sudo -n true 2>/dev/null && S="sudo -n"; } || exit 3\n'
           'P=$(mktemp)\ncat > "$P" <<\'DEVHUB_PY\'\n%s\nDEVHUB_PY\n$S python3 "$P" %s; rc=$?; rm -f "$P"; exit $rc\n') % (
-        DRMGRAB_PY, " ".join(re.findall(r"\d+", d.get("screen") or "")[:2]))
+        DRMGRAB_PY, " ".join(re.findall(r"\d+", d.get("screen") or "")[:2]) or "-")
     try:
         rc, out, err = ssh_run(d, "sh -s", inp=sh.encode(), timeout=60)
     except subprocess.TimeoutExpired:
         return None
     head, _, raw = out.partition(b"\n")
-    m = re.match(rb"DRM (\d+) (\d+) (\d+) (\d+)$", head)
+    m = re.match(rb"DRMZ (\d+) (\d+) (\d+) (\d+)$", head)
     if rc != 0 or not m:
         log("screenshot", dev, "legacy DRM read failed: %s" % err.decode("utf-8", "replace").strip()[-200:])
         return None
     w, h, pitch, bpp = (int(x) for x in m.groups())
+    try:
+        raw = zlib.decompress(raw)
+    except zlib.error:
+        return None
     if bpp not in (16, 24, 32) or len(raw) < pitch * h or raw.count(raw[:1]) == len(raw):
         return None
+    rt(dev).update(shot_route="drm", shot_route_at=now())
     return save_raw_shot(dev, d, raw, w, h, pitch, bpp)
 
 
@@ -4690,7 +4727,8 @@ def r_screenshot(body, q, dev):
     with H.lock:
         m = shot_meta()
         m[name] = {"who": c["name"], "w": w, "h": h}
-        for x in [x for x in m if not os.path.isfile(os.path.join(DATA, "shots", x))]:
+        have = set(os.listdir(os.path.join(DATA, "shots")))   # one listing: a stat per file took 2.5 s on /mnt/c
+        for x in [x for x in m if x not in have]:
             del m[x]          # the oldest ones screenshot() pruned
         save_json("shots/meta.json", m)
     return with_notices(c, {"ok": True, "file": name, "path": os.path.join(DATA, "shots", name), "w": w, "h": h})

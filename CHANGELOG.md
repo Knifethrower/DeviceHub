@@ -6,6 +6,13 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.19.1 (2026-12-11)
+- Screenshots are much faster: 0.4 s instead of 3.5-5 s on the TrimUI Smart Pro. Saving a shot's record checked
+  every kept screenshot file one by one (345 of them, 2.5 s on `/mnt/c` under WSL) while holding the hub's lock,
+  which also stalled every other request; one folder listing does it now. The capture route that worked on a device
+  (kmsgrab, DRM read, `/dev/fb0`) is tried first for 10 minutes instead of trying the ones that always fail there,
+  and the DRM and `/dev/fb0` reads are compressed on the device (3.7 MB to about 50 KB for a 1280x720 frame).
+
 ## 1.19.0 (2026-12-05)
 - Devices stay awake between sessions' steps: DeviceHub keeps a device from dimming or sleeping for `awake_after_min`
   (30) minutes after its lock ends, and the whole time it is on the charger (`awake_plugged`, on), not only while it
