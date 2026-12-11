@@ -6,6 +6,11 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.18.2 (2026-12-11)
+- Files: dropping a folder on the list uploads it with everything in it (subfolders, empty ones too) instead of
+  failing on the folder. A folder of the same name already there is merged into (asked first); the "an agent holds
+  it" question is asked once per drop, not per file. The fs `mkdir` op takes `exist_ok`.
+
 ## 1.18.1 (2026-12-02)
 - Waiting in line survives a busy hub. A queued `devhub acquire --wait` that got no answer to one poll (WSL under
   heavy load: up to the client's 60 s timeout) lost its place after 45 s, then took the unanswered call for a hub

@@ -522,7 +522,7 @@ pre.log { font-family: var(--mono); font-size: 12px; background: var(--panel2); 
       </div>
       <div id="fsmsg"></div>
       <div id="fslist"></div>
-      <div class="sub" style="margin-top:6px">Click to select, Ctrl/Shift-click for more; double-click opens a folder or edits a text file. Drop files on the list to upload them here.</div>
+      <div class="sub" style="margin-top:6px">Click to select, Ctrl/Shift-click for more; double-click opens a folder or edits a text file. Drop files or folders on the list to upload them here.</div>
     </div>
     <div id="fsedit">
       <div class="fsbar"><b class="mono" id="fsedpath" style="flex:1;overflow-wrap:anywhere"></b>
@@ -1782,23 +1782,59 @@ function fsName(what, def) {
   if (n.includes("/") || n === "." || n === "..") { snack("a name, without /", true); return null; }
   return n.trim();
 }
-async function fsUpload(files) {
-  if (!fs || !fs.data || !files.length) return;
-  const dir = fs.data.path, have = new Set(fs.data.entries.map(e => e.name));
-  const clash = files.filter(f => have.has(f.name));
-  if (clash.length && !confirm(`Replace ${clash.map(f => f.name).join(", ")} in ${dir}?`)) return;
-  if (clash.some(f => fs.data.entries.find(e => e.name === f.name).dir)) { snack("a folder of that name is in the way", true); return; }
-  let n = 0;
-  for (const f of files) {
-    const show = p => { $("#fsmsg").innerHTML = `<div class="job">Uploading ${esc(f.name)} (${fmtMB(f.size)})${files.length > 1 ? ` · ${n + 1} of ${files.length}` : ""}<div class="bar"><i style="width:${Math.round(p * 100)}%"></i></div></div>`; };
+// files: [{rel, file}] (rel: the path below the current folder, "a/b/c.txt"); dirs: ["a", "a/b"], parents first
+async function fsUpload(files, dirs) {
+  dirs = dirs || [];
+  if (!fs || !fs.data || (!files.length && !dirs.length)) return;
+  const dir = fs.data.path, have = new Map(fs.data.entries.map(e => [e.name, e]));
+  const top = new Map();   // top-level name -> true when it's a folder
+  dirs.forEach(r => top.set(r.split("/")[0], true));
+  files.forEach(f => { const t = f.rel.split("/"); if (!top.has(t[0])) top.set(t[0], t.length > 1); });
+  const clash = [...top.keys()].filter(n => have.has(n));
+  const misfit = clash.find(n => !!have.get(n).dir !== top.get(n));
+  if (misfit) { snack(`${misfit}: ${have.get(misfit).dir ? "a folder" : "a file"} of that name is in the way`, true); return; }
+  const cf = clash.filter(n => !top.get(n)), cd = clash.filter(n => top.get(n));
+  if (clash.length && !confirm([cf.length ? `Replace ${cf.join(", ")} in ${dir}?` : "",
+    cd.length ? `Merge into the existing folder${cd.length > 1 ? "s" : ""} ${cd.join(", ")}? Files with the same name are replaced.` : ""]
+    .filter(Boolean).join("\n\n"))) return;
+  let force = false, n = 0, nd = 0, failed = false;
+  const busy = j => j.status === "busy" && !force;
+  const ask = j => { if (!confirm(`${j.msg}.\n\nChange its files anyway?`)) return false; force = true; return true; };
+  for (const r of dirs) {
+    $("#fsmsg").innerHTML = `<div class="job">Making folder ${esc(r)}</div>`;
+    const body = { op: "mkdir", path: fsJoin(dir, r), exist_ok: true };
+    let j = await api("POST", `/api/devices/${fs.dev}/fs`, Object.assign({ force }, body));
+    if (busy(j)) { if (!ask(j)) { failed = true; break; } j = await api("POST", `/api/devices/${fs.dev}/fs`, Object.assign({ force }, body)); }
+    if (j.ok === false) { snack(`${r}: ${j.error || j.msg || "failed"}`, true); failed = true; break; }
+    nd++;
+  }
+  for (const f of failed ? [] : files) {
+    const show = p => { $("#fsmsg").innerHTML = `<div class="job">Uploading ${esc(f.rel)} (${fmtMB(f.file.size)})${files.length > 1 ? ` · ${n + 1} of ${files.length}` : ""}<div class="bar"><i style="width:${Math.round(p * 100)}%"></i></div></div>`; };
     show(0);
-    const j = await fsPutAsk(fsJoin(dir, f.name), f, show);
-    if (j.ok === false) { if (!j.cancelled) snack(`${f.name}: ${j.error || j.msg || "failed"}`, true); break; }
+    let j = await fsPut(fsJoin(dir, f.rel), f.file, force, show);
+    if (busy(j)) { if (!ask(j)) break; j = await fsPut(fsJoin(dir, f.rel), f.file, force, show); }
+    if (j.ok === false) { snack(`${f.rel}: ${j.error || j.msg || "failed"}`, true); break; }
     n++;
   }
   $("#fsmsg").innerHTML = "";
-  if (n) snack(`uploaded ${n} file${n > 1 ? "s" : ""} to ${dir}`);
+  if (n || nd) snack(`uploaded ${n} file${n !== 1 ? "s" : ""}${nd ? ` (${nd} folder${nd > 1 ? "s" : ""})` : ""} to ${dir}`);
   fsLoad(dir);
+}
+// a drop's files and folders, folders walked: {files, dirs} for fsUpload. entries: taken from the drop event
+// before any await (its items are gone after it returns)
+async function fsDropEntries(entries) {
+  const files = [], dirs = [];
+  const file = en => new Promise((ok, no) => en.file(ok, no));
+  const batch = rd => new Promise((ok, no) => rd.readEntries(ok, no));
+  async function walk(en, rel) {
+    if (en.isFile) { files.push({ rel, file: await file(en) }); return; }
+    if (!en.isDirectory) return;
+    dirs.push(rel);
+    const rd = en.createReader();
+    for (let b; (b = await batch(rd)).length;) for (const c of b) await walk(c, rel + "/" + c.name);
+  }
+  for (const en of entries) await walk(en, en.name);
+  return { files, dirs };
 }
 function fsDownload(e) {
   const a = document.createElement("a");
@@ -1899,7 +1935,7 @@ $("#fsnew").onclick = async () => {
   if ((await fsOp({ op: "newfile", path: fsJoin(fs.data.path, n) }, `made ${n}`)).ok !== false) fsEdit({ name: n, size: 0 });
 };
 $("#fsupbtn").onclick = () => $("#fsupfile").click();
-$("#fsupfile").onchange = () => { const f = [...$("#fsupfile").files]; $("#fsupfile").value = ""; fsUpload(f); };
+$("#fsupfile").onchange = () => { const f = [...$("#fsupfile").files]; $("#fsupfile").value = ""; fsUpload(f.map(x => ({ rel: x.name, file: x }))); };
 $("#fsup").onclick = () => fs.data && fsLoad(fsParent(fs.data.path));
 $("#fsreload").onclick = () => fsLoad(fs.data ? fs.data.path : "");
 $("#fsplaces").onchange = () => { const p = $("#fsplaces").value; $("#fsplaces").value = ""; if (p) fsLoad(p); };
@@ -1926,7 +1962,15 @@ $("#fslist").addEventListener("dblclick", e => {
 });
 $("#fslist").addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); $("#fslist").classList.add("over"); } });
 $("#fslist").addEventListener("dragleave", () => $("#fslist").classList.remove("over"));
-$("#fslist").addEventListener("drop", e => { e.preventDefault(); $("#fslist").classList.remove("over"); fsUpload([...e.dataTransfer.files]); });
+$("#fslist").addEventListener("drop", async e => {
+  e.preventDefault(); $("#fslist").classList.remove("over");
+  const items = [...(e.dataTransfer.items || [])].filter(i => i.kind === "file");
+  const entries = items.length && items[0].webkitGetAsEntry ? items.map(i => i.webkitGetAsEntry()).filter(Boolean) : null;
+  if (!entries) return fsUpload([...e.dataTransfer.files].map(x => ({ rel: x.name, file: x })));
+  let got;
+  try { got = await fsDropEntries(entries); } catch (x) { snack(`can't read what was dropped: ${x.message || x}`, true); return; }
+  fsUpload(got.files, got.dirs);
+});
 $("#fsdlg").addEventListener("keydown", e => {
   if (!fs || fs.edit || e.target.closest("input, textarea, select")) return;
   if (e.key === "Delete" && fs.sel.size) { e.preventDefault(); fsAction("rm"); }
