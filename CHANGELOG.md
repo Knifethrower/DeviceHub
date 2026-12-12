@@ -6,6 +6,11 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.20.0 (2026-12-11)
+- Files: dropping a folder on the list uploads it with everything in it (subfolders, empty ones too) instead of
+  failing on the folder. A folder of the same name already there is merged into (asked first); the "an agent holds
+  it" question is asked once per drop, not per file. The fs `mkdir` op takes `exist_ok`.
+
 ## 1.19.1 (2026-12-11)
 - Screenshots are much faster: 0.4 s instead of 3.5-5 s on the TrimUI Smart Pro. Saving a shot's record checked
   every kept screenshot file one by one (345 of them, 2.5 s on `/mnt/c` under WSL) while holding the hub's lock,

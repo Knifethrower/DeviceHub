@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.19.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.20.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -5162,7 +5162,7 @@ x() {
 }
 die() { echo "$*" >&2; exit 4; }
 case "$OP" in
-  mkdir)   [ -e "$P" ] && die "$P already exists"; x mkdir -- "$P" ;;
+  mkdir)   if [ "$EO" = 1 ] && [ -d "$P" ]; then :; else [ -e "$P" ] && die "$P already exists"; x mkdir -- "$P"; fi ;;
   newfile) [ -e "$P" ] && die "$P already exists"; x touch -- "$P" ;;
   rename)  [ -e "$P" ] || [ -L "$P" ] || die "$P is gone"
            [ -e "$T" ] || [ -L "$T" ] && die "$T already exists"
@@ -5282,12 +5282,13 @@ def r_fs_list(body, q, dev):
 
 @route("POST", r"/api/devices/([a-z0-9_-]+)/fs")
 def r_fs_op(body, q, dev):
-    """op: mkdir|newfile (path), rename (path, to), chmod (path, mode), rm (paths), mv|cp (paths, to = a folder,
-    overwrite). force: the user changes a device an agent holds."""
+    """op: mkdir|newfile (path; mkdir exist_ok: a folder already there is fine), rename (path, to), chmod (path, mode),
+    rm (paths), mv|cp (paths, to = a folder, overwrite). force: the user changes a device an agent holds."""
     d = need_device(dev)
     c = caller(body)
     op = str(body.get("op") or "")
-    kv = {"OP": op, "P": "", "T": "", "M": "", "L": "", "OW": "1" if body.get("overwrite") else "0"}
+    kv = {"OP": op, "P": "", "T": "", "M": "", "L": "", "OW": "1" if body.get("overwrite") else "0",
+          "EO": "1" if body.get("exist_ok") else "0"}
     if op in ("mkdir", "newfile", "rename", "chmod"):
         kv["P"] = fs_path(body.get("path"), change=True)
         what = "%s %s" % (op, kv["P"])
