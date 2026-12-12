@@ -6,10 +6,23 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
-## 1.18.2 (2026-12-11)
+## 1.20.0 (2026-12-11)
 - Files: dropping a folder on the list uploads it with everything in it (subfolders, empty ones too) instead of
   failing on the folder. A folder of the same name already there is merged into (asked first); the "an agent holds
   it" question is asked once per drop, not per file. The fs `mkdir` op takes `exist_ok`.
+
+## 1.19.1 (2026-12-11)
+- Screenshots are much faster: 0.4 s instead of 3.5-5 s on the TrimUI Smart Pro. Saving a shot's record checked
+  every kept screenshot file one by one (345 of them, 2.5 s on `/mnt/c` under WSL) while holding the hub's lock,
+  which also stalled every other request; one folder listing does it now. The capture route that worked on a device
+  (kmsgrab, DRM read, `/dev/fb0`) is tried first for 10 minutes instead of trying the ones that always fail there,
+  and the DRM and `/dev/fb0` reads are compressed on the device (3.7 MB to about 50 KB for a 1280x720 frame).
+
+## 1.19.0 (2026-12-05)
+- Devices stay awake between sessions' steps: DeviceHub keeps a device from dimming or sleeping for `awake_after_min`
+  (30) minutes after its lock ends, and the whole time it is on the charger (`awake_plugged`, on), not only while it
+  is locked. Sessions that release between steps, or release with a game still running, let the TrimUI Smart Pro
+  fall asleep within 15 minutes. Both are in Settings. Out of service devices sleep as usual.
 
 ## 1.18.1 (2026-12-02)
 - Waiting in line survives a busy hub. A queued `devhub acquire --wait` that got no answer to one poll (WSL under
