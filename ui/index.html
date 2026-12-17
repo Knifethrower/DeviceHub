@@ -12,6 +12,7 @@
   --ok: #15803d; --ok-soft: #e3f5e8; --warn: #b45309; --warn-soft: #fdf1dc; --bad: #c02626; --bad-soft: #fde6e6;
   --mute-soft: #eef0f3; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --hl-c: #6e7781; --hl-s: #0a7a3d; --hl-k: #a3199c; --hl-n: #b45309; --hl-v: #0b6bcb; --hl-h: #2563eb; --hl-a: #8a4b08; --hl-t: #b42323;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -19,6 +20,7 @@
     --line: #2c323b; --accent: #6b9bff; --accent-soft: #1e2a44;
     --ok: #4ade80; --ok-soft: #173023; --warn: #fbbf24; --warn-soft: #3a2c10; --bad: #f87171; --bad-soft: #3d1a1a;
     --mute-soft: #262b33; --shadow: none;
+    --hl-c: #7f8996; --hl-s: #8fd18f; --hl-k: #e08bea; --hl-n: #f5b26b; --hl-v: #7cc4ff; --hl-h: #8fb2ff; --hl-a: #e5c07b; --hl-t: #ff8a8a;
   }
 }
 :root[data-theme="dark"] {
@@ -26,6 +28,7 @@
   --line: #2c323b; --accent: #6b9bff; --accent-soft: #1e2a44;
   --ok: #4ade80; --ok-soft: #173023; --warn: #fbbf24; --warn-soft: #3a2c10; --bad: #f87171; --bad-soft: #3d1a1a;
   --mute-soft: #262b33; --shadow: none;
+  --hl-c: #7f8996; --hl-s: #8fd18f; --hl-k: #e08bea; --hl-n: #f5b26b; --hl-v: #7cc4ff; --hl-h: #8fb2ff; --hl-a: #e5c07b; --hl-t: #ff8a8a;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
@@ -194,7 +197,47 @@ fieldset legend { font-weight: 600; font-size: 13px; padding: 0; margin-bottom: 
 #fslist a.d { color: var(--accent); text-decoration: none; cursor: pointer; font-weight: 600; }
 #fslist .ic { display: inline-block; width: 1.4em; color: var(--faint); }
 #fsedit { display: none; }
-#fsedit textarea { width: 100%; height: 55vh; font-family: var(--mono); font-size: 12.5px; padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); resize: vertical; tab-size: 4; white-space: pre; }
+#fsedit .fschk { display: inline-flex; gap: 4px; align-items: center; margin: 0 4px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button + button { margin-left: -1px; }
+.seg button:first-child { border-radius: 7px 0 0 7px; } .seg button:last-child { border-radius: 0 7px 7px 0; }
+.seg button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); position: relative; }
+#fsedarea { position: relative; }
+#fsedarea textarea, #fsedarea pre { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; tab-size: 4; padding: 8px; white-space: pre; letter-spacing: 0; }
+#fsedarea textarea { display: block; width: 100%; height: 62vh; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); resize: vertical; margin: 0; }
+#fsedarea pre { position: absolute; top: 1px; left: 1px; margin: 0; overflow: hidden; pointer-events: none; border-radius: 8px; background: var(--panel2); color: var(--text); }
+#fsedarea:not(.hl) pre { display: none; }
+#fsedarea.hl textarea { position: relative; z-index: 1; background: transparent; color: transparent; caret-color: var(--text); }
+#fsedarea.hl textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
+#fsedarea.wrap textarea, #fsedarea.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#fsview { height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+#fsview:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#fsview.code { background: var(--panel2); font-family: var(--mono); font-size: 12.5px; line-height: 1.5; tab-size: 4; }
+#fsview.code > div { padding: 8px 0; counter-reset: ln; width: max-content; min-width: 100%; }
+#fsview.code.wrap > div { width: auto; }
+#fsview.code .l { white-space: pre; min-height: 1.5em; position: relative; padding: 0 12px 0 calc(var(--gw, 3ch) + 22px); counter-increment: ln; }
+#fsview.code .l::before { content: counter(ln); position: absolute; left: 0; width: calc(var(--gw, 3ch) + 10px); text-align: right; color: var(--faint); user-select: none; -webkit-user-select: none; }
+#fsview.code.wrap .l { white-space: pre-wrap; overflow-wrap: anywhere; }
+#fsview.md { padding: 6px 24px 18px; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }
+#fsview.md h1, #fsview.md h2 { border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+#fsview.md h1 { font-size: 1.6em; margin: .8em 0 .5em; } #fsview.md h2 { font-size: 1.3em; margin: 1.1em 0 .5em; }
+#fsview.md h3 { font-size: 1.1em; margin: 1em 0 .4em; } #fsview.md h4, #fsview.md h5, #fsview.md h6 { font-size: 1em; margin: 1em 0 .4em; }
+#fsview.md p, #fsview.md ul, #fsview.md ol, #fsview.md blockquote, #fsview.md pre, #fsview.md .tbl { margin: 0 0 .8em; }
+#fsview.md ul, #fsview.md ol { padding-left: 1.6em; } #fsview.md li > ul, #fsview.md li > ol { margin: .2em 0; }
+#fsview.md li.task { list-style: none; } #fsview.md li.task input { margin: 0 .3em 0 -1.3em; vertical-align: -1px; }
+#fsview.md a { color: var(--accent); }
+#fsview.md code { font-family: var(--mono); font-size: .88em; background: var(--mute-soft); padding: .1em .35em; border-radius: 5px; }
+#fsview.md pre.code { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow: auto; line-height: 1.5; }
+#fsview.md pre.code code { background: none; padding: 0; font-size: 12.5px; }
+#fsview.md blockquote { margin-left: 0; padding: .1em 1em; border-left: 3px solid var(--line); color: var(--muted); }
+#fsview.md blockquote > :last-child { margin-bottom: 0; }
+#fsview.md hr { border: 0; border-top: 1px solid var(--line); margin: 1.4em 0; }
+#fsview.md img { max-width: 100%; height: auto; }
+#fsview.md .tbl { overflow-x: auto; } #fsview.md table { border-collapse: collapse; font-size: 13.5px; }
+#fsview.md th, #fsview.md td { border: 1px solid var(--line); padding: 4px 9px; } #fsview.md th { background: var(--panel2); }
+.t-c { color: var(--hl-c); font-style: italic; } .t-s { color: var(--hl-s); } .t-k { color: var(--hl-k); } .t-n { color: var(--hl-n); }
+.t-v { color: var(--hl-v); } .t-h { color: var(--hl-h); font-weight: 600; } .t-a { color: var(--hl-a); } .t-t { color: var(--hl-t); }
+i.t-s, i.t-k, i.t-n, i.t-v, i.t-h, i.t-a, i.t-t { font-style: normal; }
+#fsedhl i { font-style: normal; font-weight: normal; }   /* the layer under the editor: glyphs as wide as the textarea's */
 .kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 10px; font-size: 13px; margin: 6px 0; }
 .kv .k { color: var(--muted); }
 .msgs { margin: 8px 0; font-size: 13px; }
@@ -512,6 +555,7 @@ pre.log { font-family: var(--mono); font-size: 12px; background: var(--panel2); 
         <span class="spacer" style="flex:1"></span>
         <span class="sub" id="fsselinfo"></span>
         <button type="button" class="small" data-fs="dl">Download</button>
+        <button type="button" class="small" data-fs="view">View</button>
         <button type="button" class="small" data-fs="edit">Edit</button>
         <button type="button" class="small" data-fs="rename">Rename</button>
         <button type="button" class="small" data-fs="chmod" title="permissions, e.g. 755 or +x">Permissions</button>
@@ -522,14 +566,18 @@ pre.log { font-family: var(--mono); font-size: 12px; background: var(--panel2); 
       </div>
       <div id="fsmsg"></div>
       <div id="fslist"></div>
-      <div class="sub" style="margin-top:6px">Click to select, Ctrl/Shift-click for more; double-click opens a folder or edits a text file. Drop files or folders on the list to upload them here.</div>
+      <div class="sub" style="margin-top:6px">Click to select, Ctrl/Shift-click for more; double-click opens a folder or shows a text file. Drop files or folders on the list to upload them here.</div>
     </div>
     <div id="fsedit">
-      <div class="fsbar"><b class="mono" id="fsedpath" style="flex:1;overflow-wrap:anywhere"></b>
+      <div class="fsbar"><b class="mono" id="fsedpath" style="flex:1 1 220px;overflow-wrap:anywhere"></b>
         <span class="sub" id="fsedinfo"></span>
-        <button type="button" class="small" id="fsedcancel">Back</button>
+        <span class="seg" id="fsmdseg"><button type="button" class="small" data-md="1" title="the Markdown as a page">Rendered</button><button type="button" class="small" data-md="0" title="the Markdown text itself">Text</button></span>
+        <label class="fschk" title="wrap long lines (remembered)"><input type="checkbox" id="fswrap"> Wrap</label>
+        <button type="button" class="small" id="fsedcancel" title="back to the folder">Back</button>
+        <button type="button" class="small" id="fsedmode"></button>
         <button type="button" class="small primary" id="fsedsave">Save</button></div>
-      <textarea id="fsedtext" spellcheck="false"></textarea>
+      <div id="fsview" tabindex="0"></div>
+      <div id="fsedarea"><pre id="fsedhl" aria-hidden="true"></pre><textarea id="fsedtext" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div>
     </div>
   </div>
 </form></dialog>
@@ -1669,13 +1717,231 @@ $("#portsbody").addEventListener("change", e => { const s = e.target.closest("se
 $("#portsfilter").addEventListener("input", renderPorts);
 $("#portsrefresh").onclick = () => portsDev && loadPorts();
 
+// ------------------------------------------------------------ text: syntax colours and Markdown (Files' viewer and editor)
+// Small and self-contained (the page loads nothing from outside). hlLines(text, lang) gives one HTML string per line, so
+// a token that spans lines (a long string, a block comment) is closed and reopened on each one.
+const HL_STR = [["s", /"(?:\\[\s\S]|[^"\\])*"/], ["s", /'(?:\\[\s\S]|[^'\\\n])*'/]];
+const HL_NUM = ["n", /\b(?:0x[\da-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)\b/];
+const hlKw = w => ["k", new RegExp(`\\b(?:${w.trim().split(/\s+/).join("|")})\\b`)];
+const HL_RULES = {
+  sh: [["c", /(?<![\w$#])#.*/], ["s", /"(?:\\[\s\S]|[^"\\])*"/], ["s", /'[^']*'/], ["v", /\$\{[^}\n]*\}|\$\(+|\$\w+|\$[@#?*!$-]/],
+    hlKw("if then else elif fi for while until do done case esac in function return exit local export readonly source break continue shift set unset trap eval exec"),
+    ["a", /\b[A-Za-z_]\w*(?==)/]],
+  py: [["c", /#.*/], ["s", /[rbfu]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?''')/i], ...HL_STR, ["a", /@[\w.]+/],
+    hlKw("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield self"), HL_NUM],
+  lua: [["c", /--\[(=*)\[[\s\S]*?\]\1\]|--.*/], ["s", /\[(=*)\[[\s\S]*?\]\1\]/], ...HL_STR,
+    hlKw("and break do else elseif end false for function goto if in local nil not or repeat return then true until while self"), HL_NUM],
+  c: [["c", /\/\/.*|\/\*[\s\S]*?\*\//], ["a", /^[ \t]*#[ \t]*\w+/m], ...HL_STR, ["s", /`(?:\\[\s\S]|[^`\\])*`/],
+    hlKw("auto break case catch char class const continue default delete do double else enum extern false float for function goto if in inline int let long new null nullptr private public return short signed sizeof static struct switch this throw true try typedef typeof undefined union unsigned var void volatile while"), HL_NUM],
+  json: [["a", /"(?:\\.|[^"\\])*"(?=\s*:)/], ["s", /"(?:\\.|[^"\\])*"/], ["k", /\b(?:true|false|null)\b/], ["n", /-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/i]],
+  ini: [["c", /^[ \t]*[#;].*/m], ["h", /^[ \t]*\[[^\]\n]*\]/m], ["a", /^[ \t]*[^=:#;\s\[][^=:\n]*?(?=[ \t]*[=:])/m], ...HL_STR, ["k", /\b(?:true|false|yes|no|on|off)\b/i], HL_NUM],
+  yaml: [["c", /(?:^|(?<=\s))#.*/m], ["a", /^[ \t]*(?:- +)?[^\s#:"'][^:\n]*?(?=:(?:\s|$))/m], ...HL_STR, ["k", /\b(?:true|false|null|yes|no)\b/], ["h", /^---$/m], HL_NUM],
+  xml: [["c", /<!--[\s\S]*?-->/], ["t", /<[!?\/]?[\w:.-]+(?:[^>"']|"[^"]*"|'[^']*')*\/?>/], ["v", /&[#\w]+;/]],
+  md: [["s", /^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$/m], ["h", /^#{1,6}[ \t].*/m], ["s", /`[^`\n]+`/], ["k", /\*\*[^*\n]+\*\*|__[^_\n]+__/],
+    ["a", /!?\[[^\]\n]*\]\([^)\n]*\)/], ["v", /^[ \t]*(?:[-*+]|\d+[.)])(?=[ \t])|^>.*/m]],
+};
+HL_RULES.diff = [["h", /^@@.*/m], ["n", /^\+.*/m], ["c", /^-.*/m]];
+const HL_RE = {};
+function hlRegex(lang) {   // one regex for the language: each rule a group, its own groups (\1) renumbered after it
+  if (HL_RE[lang]) return HL_RE[lang];
+  const parts = [], starts = [];
+  let n = 1;
+  for (const [, re] of HL_RULES[lang]) {
+    starts.push(n);
+    parts.push("(" + re.source.replace(/\\(\d)/g, (m, d) => "\\" + (+d + n)) + ")");
+    n += 1 + new RegExp(re.source + "|").exec("").length - 1;
+  }
+  return (HL_RE[lang] = { re: new RegExp(parts.join("|"), "gm"), starts });
+}
+function hlXmlTag(s) {   // inside one tag: its name, attribute names, values
+  return s.replace(/^(<[!?\/]?)([\w:.-]+)|("[^"]*"?|'[^']*'?)|([\w:.-]+)(?=\s*=)|[^"'\w]+|[\w:.-]+/g, (m, lt, name, str, attr) =>
+    name ? esc(lt) + `<i class="t-t">${esc(name)}</i>` : str ? `<i class="t-s">${esc(str)}</i>` : attr ? `<i class="t-a">${esc(attr)}</i>` : esc(m));
+}
+function hlLines(text, lang) {
+  const out = [""];
+  const put = (s, cls, raw) => {   // s: text (escaped here unless raw), split at newlines
+    const parts = s.split("\n");
+    parts.forEach((p, i) => {
+      if (i) out.push("");
+      if (p) out[out.length - 1] += cls ? `<i class="t-${cls}">${raw ? p : esc(p)}</i>` : (raw ? p : esc(p));
+    });
+  };
+  if (!HL_RULES[lang]) { put(text); return out; }
+  const { re, starts } = hlRegex(lang), rules = HL_RULES[lang];
+  re.lastIndex = 0;
+  let at = 0, m;
+  while ((m = re.exec(text))) {
+    if (!m[0]) { re.lastIndex++; continue; }
+    if (m.index > at) put(text.slice(at, m.index));
+    const r = starts.findIndex(s => m[s] !== undefined);
+    if (lang === "xml" && rules[r][0] === "t") {   // a tag may span lines: colour each line's part
+      m[0].split("\n").forEach((p, i) => { if (i) out.push(""); out[out.length - 1] += hlXmlTag(p); });
+    } else put(m[0], rules[r][0]);
+    at = re.lastIndex;
+  }
+  put(text.slice(at));
+  return out;
+}
+const HL_EXT = { sh: "sh", bash: "sh", env: "sh", py: "py", lua: "lua", c: "c", h: "c", cpp: "c", cc: "c", hpp: "c", js: "c", ts: "c",
+  java: "c", cs: "c", go: "c", rs: "c", glsl: "c", frag: "c", vert: "c", json: "json", ini: "ini", cfg: "ini", conf: "ini", gptk: "ini",
+  desktop: "ini", service: "ini", properties: "ini", toml: "ini", yml: "yaml", yaml: "yaml", xml: "xml", html: "xml", htm: "xml",
+  svg: "xml", plist: "xml", md: "md", markdown: "md", diff: "diff", patch: "diff" };
+function hlLang(name, text) {
+  const ext = (/\.([^.\/]+)$/.exec(name) || [])[1];
+  if (ext && HL_EXT[ext.toLowerCase()]) return HL_EXT[ext.toLowerCase()];
+  const first = (text || "").slice(0, 200).split("\n")[0];
+  if (/^#!.*\b(?:ba|da|z|k)?sh\b/.test(first)) return "sh";
+  if (/^#!.*python/.test(first)) return "py";
+  if (/^#!.*lua/.test(first)) return "lua";
+  if (/^\s*<\?xml/.test(first)) return "xml";
+  return "";
+}
+const HL_FENCE = { bash: "sh", shell: "sh", console: "sh", zsh: "sh", python: "py", python3: "py", javascript: "c", cpp: "c", "c++": "c",
+  jsonc: "json", xml: "xml", html: "xml", ini: "ini", toml: "ini", yml: "yaml", yaml: "yaml", diff: "diff", markdown: "md" };
+
+// Markdown to HTML: CommonMark's everyday parts (headings, lists with tasks, quotes, code, tables, links, images, emphasis).
+// Raw HTML in the file is shown as text, never run. Relative links and images are the device's own files: linkFor(href)
+// and imgFor(src) turn them into something the page can open.
+function mdRender(src, opt) {
+  const o = Object.assign({ link: h => h, img: s => s }, opt || {});
+  const slugs = new Map();
+  const slug = t => { let s = t.toLowerCase().replace(/<[^>]+>/g, "").replace(/&\w+;|&#\d+;/g, "").replace(/[^\w\- ]+/g, "").trim().replace(/ /g, "-") || "s";
+    const n = slugs.get(s) || 0; slugs.set(s, n + 1); return n ? `${s}-${n}` : s; };
+  const safeUrl = u => /^(?:javascript|vbscript|data):/i.test(u.replace(/[\s\u0000-\u001f]/g, "")) ? "#" : u;
+  function inline(s) {
+    const keep = [];
+    const hold = h => "\u0000" + (keep.push(h) - 1) + "\u0000";
+    s = s.replace(/\\([\\`*_{}\[\]()#+\-.!|>~<])/g, (m, c) => hold(esc(c)));
+    s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (m, t, c) => hold(`<code>${esc(c.replace(/^ (.*) $/, "$1"))}</code>`));
+    s = s.replace(/<((?:https?|mailto):[^\s>]+)>/g, (m, u) => hold(`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`));
+    s = esc(s);
+    s = s.replace(/!\[([^\]]*)\]\(\s*([^\s)]+)(?:\s+&quot;[^)]*&quot;)?\s*\)/g, (m, alt, u) =>
+      hold(`<img src="${esc(o.img(safeUrl(unesc(u))))}" alt="${alt}" loading="lazy">`));
+    s = s.replace(/\[((?:[^\[\]]|\[[^\]]*\])*)\]\(\s*([^\s)]*)(?:\s+&quot;[^)]*&quot;)?\s*\)/g, (m, t, u) => {
+      const h = safeUrl(unesc(u)), ext = /^[a-z]+:/i.test(h);
+      return `<a href="${esc(ext || h.startsWith("#") ? h : o.link(h))}"${ext ? ' target="_blank" rel="noopener"' : ""}${!ext && !h.startsWith("#") ? ` data-fsopen="${esc(h)}"` : ""}>${t}</a>`;
+    });
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)'"])/g, (m, a, u) => a + hold(`<a href="${u}" target="_blank" rel="noopener">${u}</a>`));
+    s = s.replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "<strong>$2</strong>");
+    s = s.replace(/(^|[^\w*])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)/g, "$1<em>$2</em>");
+    s = s.replace(/(^|[^\w_])_(?=[^\s_])([\s\S]*?[^\s_])_(?![\w_])/g, "$1<em>$2</em>");
+    s = s.replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<del>$1</del>");
+    s = s.replace(/(?: {2,}|\\)\n/g, "<br>\n");
+    return s.replace(/\u0000(\d+)\u0000/g, (m, i) => keep[+i]);
+  }
+  const unesc = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const LIST = /^( {0,3})([-*+]|\d{1,9}[.)])( +|$)/;
+  const HR = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+  const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)/;
+  const TSEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+  const startsBlock = l => /^ {0,3}(?:#{1,6}(?:\s|$)|>)/.test(l) || FENCE.test(l) || HR.test(l) || LIST.test(l);
+  function cells(l) {
+    l = l.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+    return l.split(/(?<!\\)\|/).map(c => c.trim());
+  }
+  function blocks(lines) {
+    const html = [];
+    let i = 0;
+    while (i < lines.length) {
+      const l = lines[i];
+      if (!l.trim()) { i++; continue; }
+      let m;
+      if ((m = FENCE.exec(l))) {
+        const close = new RegExp(`^ {0,3}${m[1][0] === "`" ? "`" : "~"}{${m[1].length},}\\s*$`), body = [];
+        for (i++; i < lines.length && !close.test(lines[i]); i++) body.push(lines[i]);
+        i++;
+        const lang = HL_FENCE[m[2].toLowerCase()] || (HL_RULES[m[2].toLowerCase()] ? m[2].toLowerCase() : "") || HL_EXT[m[2].toLowerCase()] || "";
+        html.push(`<pre class="code"><code>${hlLines(body.join("\n"), lang).join("\n")}</code></pre>`);
+        continue;
+      }
+      if ((m = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(l))) {
+        const t = inline(m[2] || "");
+        html.push(`<h${m[1].length} id="${esc(slug(t))}">${t}</h${m[1].length}>`); i++; continue;
+      }
+      if (HR.test(l)) { html.push("<hr>"); i++; continue; }
+      if (/^ {0,3}>/.test(l)) {
+        const q = [];
+        while (i < lines.length && lines[i].trim() && (/^ {0,3}>/.test(lines[i]) || !startsBlock(lines[i]))) q.push(lines[i++].replace(/^ {0,3}> ?/, ""));
+        html.push(`<blockquote>${blocks(q)}</blockquote>`); continue;
+      }
+      if (/^( {4}|\t)/.test(l)) {
+        const body = [];
+        while (i < lines.length && (/^( {4}|\t)/.test(lines[i]) || !lines[i].trim())) body.push(lines[i++].replace(/^( {4}|\t)/, ""));
+        while (body.length && !body[body.length - 1].trim()) body.pop();
+        html.push(`<pre class="code"><code>${esc(body.join("\n"))}</code></pre>`); continue;
+      }
+      if ((m = LIST.exec(l))) {
+        const ordered = /\d/.test(m[2]), items = [];
+        let loose = false;
+        while (i < lines.length) {
+          const mm = LIST.exec(lines[i]);
+          if (!mm || /\d/.test(mm[2]) !== ordered) break;
+          if (HR.test(lines[i]) && !items.length) break;
+          const ind = mm[0].length > mm[1].length + mm[2].length + 4 ? mm[1].length + mm[2].length + 1 : mm[0].length;
+          const body = [lines[i].slice(mm[0].length)];
+          i++;
+          while (i < lines.length) {
+            const x = lines[i];
+            if (!x.trim()) {
+              let j = i; while (j < lines.length && !lines[j].trim()) j++;
+              if (j < lines.length && /^\s*/.exec(lines[j])[0].length >= ind) { if (body.length) loose = true; body.push(...lines.slice(i, j)); i = j; continue; }
+              break;
+            }
+            const sp = /^\s*/.exec(x)[0].length;
+            if (sp >= ind) body.push(x.slice(ind));
+            else if (LIST.exec(x) || startsBlock(x)) break;
+            else body.push(x);   // a lazy continuation line
+            i++;
+          }
+          items.push({ body, start: +(/\d+/.exec(mm[2]) || [1])[0] });
+          if (i < lines.length && !lines[i].trim()) {
+            let j = i; while (j < lines.length && !lines[j].trim()) j++;
+            const nx = j < lines.length && LIST.exec(lines[j]);
+            if (nx && /\d/.test(nx[2]) === ordered) { loose = true; i = j; }
+          }
+        }
+        const lis = items.map(it => {
+          let t = it.body.join("\n"), box = "";
+          const tm = /^\[([ xX])\][ \t]+/.exec(t);
+          if (tm) { box = `<input type="checkbox" disabled${tm[1] !== " " ? " checked" : ""}> `; t = t.slice(tm[0].length); }
+          let h = blocks(t.split("\n"));
+          if (!loose) h = h.replace(/^<p>([\s\S]*?)<\/p>/, "$1");
+          return `<li${box ? ' class="task"' : ""}>${box}${h}</li>`;
+        }).join("");
+        html.push(ordered ? `<ol${items[0].start !== 1 ? ` start="${items[0].start}"` : ""}>${lis}</ol>` : `<ul>${lis}</ul>`);
+        continue;
+      }
+      if (l.includes("|") && i + 1 < lines.length && TSEP.test(lines[i + 1]) && lines[i + 1].includes("-")) {
+        const head = cells(l), al = cells(lines[i + 1]).map(c => /^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : "");
+        const st = k => al[k] ? ` style="text-align:${al[k]}"` : "";
+        let t = `<thead><tr>${head.map((c, k) => `<th${st(k)}>${inline(c)}</th>`).join("")}</tr></thead><tbody>`;
+        for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes("|"); i++)
+          t += `<tr>${cells(lines[i]).slice(0, head.length).map((c, k) => `<td${st(k)}>${inline(c)}</td>`).join("")}</tr>`;
+        html.push(`<div class="tbl"><table>${t}</tbody></table></div>`); continue;
+      }
+      const p = [l]; i++;
+      while (i < lines.length && lines[i].trim() && !startsBlock(lines[i])) {
+        if (/^ {0,3}(=+|-+)[ \t]*$/.test(lines[i])) break;
+        p.push(lines[i++]);
+      }
+      if (i < lines.length && /^ {0,3}(=+|-+)[ \t]*$/.test(lines[i])) {   // setext heading: text, then === or ---
+        const lv = lines[i++].trim()[0] === "=" ? 1 : 2, t = inline(p.join("\n").trim());
+        html.push(`<h${lv} id="${esc(slug(t))}">${t}</h${lv}>`); continue;
+      }
+      html.push(`<p>${inline(p.map(x => x.replace(/^[ \t]+/, "")).join("\n"))}</p>`);
+    }
+    return html.join("\n");
+  }
+  return blocks(String(src).replace(/\r\n?/g, "\n").split("\n"));
+}
+
 // ------------------------------------------------------------ files (browse and change the device's files)
 // Listing needs no lock. Changes: the hub checks the lock; when a session holds the device it answers "busy" and the
 // user confirms before anything is changed (force).
 let fs = null, fsClip = null, fsSeq = 0;   // fs: {dev, data, shown, sel, last, edit}; fsClip: {op: "cp"|"mv", dev, paths}
 const fsJoin = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
 const fsParent = p => { const i = p.lastIndexOf("/"); return i <= 0 ? "/" : p.slice(0, i); };
-const FS_TEXT = /\.(sh|txt|cfg|conf|ini|json|xml|lua|py|md|log|gptk|ya?ml|toml|csv|env|properties|js|c|h|cpp|desktop|service|list|nfo)$|^[^.]+$/i;
+const FS_TEXT = /\.(sh|bash|txt|cfg|conf|ini|json|xml|lua|py|md|markdown|log|gptk|ya?ml|toml|csv|env|properties|js|ts|c|h|cpp|hpp|desktop|service|list|nfo|diff|patch|html?|plist|glsl|frag|vert)$|^[^.]+$/i;
 function fsSize(e) {
   const b = e.size;
   if (b == null || b < 0) return "";
@@ -1735,7 +2001,7 @@ function fsMark() {
 }
 function fsButtons() {
   const s = fsSelected(), one = s.length === 1 ? s[0] : null;
-  const en = { dl: one && !one.dir, edit: one && !one.dir, rename: !!one, chmod: !!one, copy: s.length > 0, cut: s.length > 0, rm: s.length > 0 };
+  const en = { dl: one && !one.dir, view: one && !one.dir, edit: one && !one.dir, rename: !!one, chmod: !!one, copy: s.length > 0, cut: s.length > 0, rm: s.length > 0 };
   document.querySelectorAll("#fsdlg [data-fs]").forEach(b => { b.disabled = !en[b.dataset.fs]; });
   $("#fsselinfo").textContent = s.length > 1 ? `${s.length} selected` : "";
   const p = $("#fspaste");
@@ -1848,27 +2114,91 @@ function fsShowEditor(on) {
   if (!on && fs) fs.edit = null;
 }
 const fsDirty = () => fs && fs.edit && $("#fsedtext").value !== fs.edit.orig;
-async function fsEdit(e) {
+const FS_HL_MAX = 300 * 1024;   // past this the editor stays plain: colouring every keystroke would lag
+let fsWrap = store("devhub.fs.wrap") === "1";
+// a text file: shown (Markdown rendered, anything else coloured with line numbers) or edited (coloured as you type).
+// The textarea holds the text in both, so switching keeps unsaved changes and View shows them.
+async function fsEdit(e, mode) {
   if (e.size > 2 * 1048576) { snack(`${e.name} is over 2 MB: download it instead`, true); return; }
-  const path = fsJoin(fs.data.path, e.name);
+  const path = e.path || fsJoin(fs.data.path, e.name);
   const r = await fetch(`/api/devices/${fs.dev}/file?path=${encodeURIComponent(path)}`, { headers: { "X-DevHub-Token": TOKEN } });
   if (!r.ok || (r.headers.get("Content-Type") || "").startsWith("application/json")) {
     let j = {}; try { j = await r.json(); } catch (x) { }
     snack(j.msg || j.error || `can't read ${e.name}`, true); return;
   }
   const buf = new Uint8Array(await r.arrayBuffer());
-  if (buf.includes(0) && !confirm(`${e.name} looks like a binary file. Edit it as text anyway?`)) return;
+  if (buf.includes(0) && !confirm(`${e.name} looks like a binary file. Show it as text anyway?`)) return;
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
-  catch (x) { if (!confirm(`${e.name} is not UTF-8 text: characters that don't decode are replaced when you save. Edit anyway?`)) return; text = new TextDecoder("utf-8").decode(buf); }
+  catch (x) { if (!confirm(`${e.name} is not UTF-8 text: characters that don't decode are replaced if you save. Open anyway?`)) return; text = new TextDecoder("utf-8").decode(buf); }
   const crlf = text.includes("\r\n");
   text = text.replace(/\r\n/g, "\n");
-  fs.edit = { path, orig: text };
+  const lang = hlLang(e.name, text);
+  fs.edit = { path, orig: text, lang, md: lang === "md", rendered: true, mode: mode || "view" };
   $("#fsedpath").textContent = path;
-  $("#fsedinfo").textContent = (crlf ? "Windows (CRLF) line endings: saving writes LF. " : "") + fsSize({ size: buf.length });
-  $("#fsedtext").value = text;
+  const nl = text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
+  $("#fsedinfo").textContent = (crlf ? "Windows (CRLF) line endings: saving writes LF. " : "") + `${nl} line${nl === 1 ? "" : "s"} · ` + fsSize({ size: buf.length });
+  const ta = $("#fsedtext");
+  ta.value = text; ta.setSelectionRange(0, 0); ta.scrollTop = 0; ta.scrollLeft = 0;
   fsShowEditor(true);
-  $("#fsedtext").focus();
+  fsTextShow();
+}
+function fsTextShow() {
+  const ed = fs.edit, editing = ed.mode === "edit";
+  $("#fsview").style.display = editing ? "none" : "";
+  $("#fsedarea").style.display = editing ? "" : "none";
+  $("#fsmdseg").style.display = ed.md && !editing ? "" : "none";
+  document.querySelectorAll("#fsmdseg [data-md]").forEach(b => b.classList.toggle("on", (b.dataset.md === "1") === ed.rendered));
+  $("#fsedmode").textContent = editing ? (ed.md ? "Preview" : "View") : "Edit";
+  $("#fswrap").checked = fsWrap;
+  $("#fswrap").parentElement.style.display = ed.md && ed.rendered && !editing ? "none" : "";
+  fsSaveBtn();
+  if (editing) {
+    const ta = $("#fsedtext");
+    ta.wrap = fsWrap ? "soft" : "off";   // Safari goes by the attribute, not the CSS
+    $("#fsedarea").classList.toggle("wrap", fsWrap);
+    fsHl(); ta.focus({ preventScroll: true });
+  } else { fsRenderView(); $("#fsview").scrollTop = 0; $("#fsview").focus({ preventScroll: true }); }
+}
+const fsSaveBtn = () => { $("#fsedsave").style.display = fs.edit.mode === "edit" || fsDirty() ? "" : "none"; };
+function fsRenderView() {
+  const ed = fs.edit, v = $("#fsview"), text = $("#fsedtext").value;
+  if (ed.md && ed.rendered) {
+    const dir = fsParent(ed.path);
+    v.className = "md";
+    v.innerHTML = mdRender(text, { link: () => "#", img: u => /^[a-z]+:|^\/\//i.test(u) ? u
+      : `/api/devices/${fs.dev}/file?path=${encodeURIComponent(fsResolve(dir, u.split(/[?#]/)[0]))}&t=${TOKEN}` });
+    return;
+  }
+  const lines = hlLines(text.replace(/\n$/, ""), ed.lang);
+  v.className = "code" + (fsWrap ? " wrap" : "");
+  v.style.setProperty("--gw", String(lines.length).length + "ch");
+  v.innerHTML = `<div>${lines.map(l => `<div class="l">${l}</div>`).join("")}</div>`;
+}
+function fsResolve(dir, rel) {   // a relative link in a file, against that file's folder
+  const out = rel.startsWith("/") ? [] : dir.split("/").filter(Boolean);
+  for (const p of decodeURIComponent(rel).split("/")) {
+    if (p === "..") out.pop(); else if (p && p !== ".") out.push(p);
+  }
+  return "/" + out.join("/");
+}
+let fsHlPending = 0;
+function fsHl() {   // the editor's colours: a layer under the (see-through) textarea, kept in step with it
+  if (fsHlPending) return;
+  fsHlPending = requestAnimationFrame(() => {
+    fsHlPending = 0;
+    if (!fs || !fs.edit) return;
+    const ta = $("#fsedtext"), pre = $("#fsedhl"), on = !!fs.edit.lang && ta.value.length <= FS_HL_MAX;
+    $("#fsedarea").classList.toggle("hl", on);
+    if (!on) return;
+    pre.innerHTML = hlLines(ta.value, fs.edit.lang).join("\n") + "\n ";
+    fsHlSync();
+  });
+}
+function fsHlSync() {
+  const ta = $("#fsedtext"), pre = $("#fsedhl");
+  pre.style.width = ta.clientWidth + "px"; pre.style.height = ta.clientHeight + "px";
+  pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft;
 }
 async function fsSave() {
   if (!fs || !fs.edit) return;
@@ -1879,6 +2209,7 @@ async function fsSave() {
     if (j.ok === false) { if (!j.cancelled) snack(j.error || j.msg || "save failed", true); return; }
     fs.edit.orig = text;
     snack(`saved ${fs.edit.path}`);
+    fsSaveBtn();
   } finally { b.disabled = false; }
 }
 function fsLeaveEditor() {
@@ -1889,7 +2220,7 @@ function fsLeaveEditor() {
 async function fsAction(k) {
   const s = fsSelected(), one = s[0], dir = fs.data.path;
   if (k === "dl") return fsDownload(one);
-  if (k === "edit") return fsEdit(one);
+  if (k === "view" || k === "edit") return fsEdit(one, k);
   if (k === "rename") {
     const n = fsName(`New name for ${one.name}`, one.name);
     if (!n || n === one.name) return;
@@ -1932,7 +2263,7 @@ $("#fsmkdir").onclick = async () => {
 };
 $("#fsnew").onclick = async () => {
   const n = fsName(`New file in ${fs.data.path}`); if (!n) return;
-  if ((await fsOp({ op: "newfile", path: fsJoin(fs.data.path, n) }, `made ${n}`)).ok !== false) fsEdit({ name: n, size: 0 });
+  if ((await fsOp({ op: "newfile", path: fsJoin(fs.data.path, n) }, `made ${n}`)).ok !== false) fsEdit({ name: n, size: 0 }, "edit");
 };
 $("#fsupbtn").onclick = () => $("#fsupfile").click();
 $("#fsupfile").onchange = () => { const f = [...$("#fsupfile").files]; $("#fsupfile").value = ""; fsUpload(f.map(x => ({ rel: x.name, file: x }))); };
@@ -1957,7 +2288,7 @@ $("#fslist").addEventListener("dblclick", e => {
   const tr = e.target.closest("tr[data-i]"); if (!tr || e.target.closest("a[data-open]")) return;
   const x = fs.shown[+tr.dataset.i];
   if (x.dir) fsLoad(fsJoin(fs.data.path, x.name));
-  else if (FS_TEXT.test(x.name) && (x.size == null || x.size <= 2 * 1048576)) fsEdit(x);
+  else if (FS_TEXT.test(x.name) && (x.size == null || x.size <= 2 * 1048576)) fsEdit(x, "view");
   else fsDownload(x);
 });
 $("#fslist").addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); $("#fslist").classList.add("over"); } });
@@ -1978,6 +2309,37 @@ $("#fsdlg").addEventListener("keydown", e => {
   else if (e.key === "Backspace" && fs.data) { e.preventDefault(); fsLoad(fsParent(fs.data.path)); }
 });
 $("#fsedtext").addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); fsSave(); } });
+$("#fsedtext").addEventListener("input", () => { fsHl(); fsSaveBtn(); });
+$("#fsedtext").addEventListener("scroll", () => { const p = $("#fsedhl"); p.scrollTop = $("#fsedtext").scrollTop; p.scrollLeft = $("#fsedtext").scrollLeft; });
+if (window.ResizeObserver) new ResizeObserver(() => { if (fs && fs.edit && fs.edit.mode === "edit") fsHlSync(); }).observe($("#fsedtext"));
+$("#fsedmode").onclick = () => { fs.edit.mode = fs.edit.mode === "edit" ? "view" : "edit"; fsTextShow(); };
+document.querySelectorAll("#fsmdseg [data-md]").forEach(b => { b.onclick = () => { fs.edit.rendered = b.dataset.md === "1"; fsTextShow(); }; });
+$("#fswrap").onchange = () => {
+  fsWrap = $("#fswrap").checked; store("devhub.fs.wrap", fsWrap ? "1" : "0");
+  const top = fs.edit.mode === "edit" ? null : $("#fsview").scrollTop;
+  fsTextShow();
+  if (top != null) $("#fsview").scrollTop = top;
+};
+// links in a rendered Markdown file: #anchors scroll, the device's own text files open here, folders in the list
+$("#fsview").addEventListener("click", e => {
+  const a = e.target.closest("a"); if (!a) return;
+  const h = a.getAttribute("href") || "";
+  if (h.startsWith("#") && !a.dataset.fsopen) {
+    e.preventDefault();
+    const t = h.length > 1 && $("#fsview").querySelector(`[id="${CSS.escape(decodeURIComponent(h.slice(1)))}"]`);
+    if (t) t.scrollIntoView({ block: "start" });
+    return;
+  }
+  if (!a.dataset.fsopen) return;
+  e.preventDefault();
+  const rel = a.dataset.fsopen.split("#")[0];
+  if (!rel) return;
+  const p = fsResolve(fsParent(fs.edit.path), rel);
+  if (fsDirty() && !confirm("Discard your changes?")) return;
+  if (rel.endsWith("/")) { fsShowEditor(false); fsLoad(p); }
+  else if (FS_TEXT.test(p.split("/").pop())) fsEdit({ name: p.split("/").pop(), path: p, size: 0 }, "view");
+  else { fsShowEditor(false); fsLoad(fsParent(p)); fs.sel = new Set([p.split("/").pop()]); }
+});
 $("#fsedsave").onclick = fsSave;
 $("#fsedcancel").onclick = fsLeaveEditor;
 // closing with unsaved edits: ask first (the Close button and Esc)

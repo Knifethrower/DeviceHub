@@ -57,7 +57,7 @@ DeviceHub machine (inside WSL on Windows). A write (`ro: false`) is refused unle
 `POST /api/devices/<dev>/console/append` with `lines: [["out", "text"], ["err", "text"], ...]`.
 
 **Files**: `PUT /api/devices/<dev>/file?path=/abs/path` (raw body, lock needed) copies a file; `GET` the same URL
-reads one. With *Send files over HTTP* on, the device downloads it from DeviceHub (SHA-1 checked). A port zip,
+reads one (`image/*` for `.png`, `.jpg`, `.gif`, `.webp`, `.bmp`; anything else `application/octet-stream`). With *Send files over HTTP* on, the device downloads it from DeviceHub (SHA-1 checked). A port zip,
 `PortMaster.zip` or runtime `.squashfs` is never copied this way: upload it and install it (below), so the device's
 own PortMaster installs it.
 
