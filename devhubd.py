@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.21.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.21.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -5660,9 +5660,12 @@ def r_install_targets(body, q):
 def url_install(url):
     """An install from a URL: harbourmaster on the device downloads it (a .zip, or a .zip.md5 that it checks)."""
     url = str(url or "").strip()
-    if not re.match(r"^https?://[^\s'\"`$\;|&<>]{4,500}$", url):
+    # a query is fine (Discord's attachment links: ...crosscode.zip?ex=...&is=...&hm=...&): the URL reaches the device's
+    # shell quoted (remote_sh), and the name comes from the path alone
+    if not re.match(r"^https?://[^\s'\"`$\\|<>]{4,1500}$", url):
         raise ApiError(400, "give an http(s) URL of a port zip (or its .zip.md5), without spaces or quotes")
-    name = urllib.parse.unquote(url.rstrip("/").rsplit("/", 1)[-1]) or "download"
+    path = urllib.parse.urlsplit(url).path
+    name = urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1]) or "download"
     title = re.sub(r"\.md5$", "", name)
     return {"id": None, "url": url, "name": name, "size": 0, "sha1": "",
             "info": {"kind": "url", "title": title, "errors": [], "warnings": []}}

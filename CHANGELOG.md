@@ -6,6 +6,11 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.21.1 (2026-12-17)
+- Installing from a URL with a query works: Discord's attachment links (`.../crosscode.zip?ex=...&is=...&hm=...&`)
+  were refused for their `&`, and would have been named after the query. The URL goes to harbourmaster whole (quoted
+  in the device's shell), and the port is named from the path (`crosscode.zip`) on the page and in the hub.
+
 ## 1.21.0 (2026-12-17)
 - Files shows text files before editing them: double-click (or **View**) renders Markdown as a page (headings, lists
   and task lists, tables, code blocks, quotes, links, pictures; HTML in the file shows as text), and shows anything
