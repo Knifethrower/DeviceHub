@@ -2365,7 +2365,9 @@ function openInstall(d) {
 async function useUrl() {
   const url = $("#insturl").value.trim();
   if (!/^https?:\/\/\S+$/i.test(url)) return snack("Give an http(s) URL of a port zip or its .zip.md5", true);
-  const name = decodeURIComponent(url.replace(/\/+$/, "").split("/").pop() || "download");
+  let path = url; try { path = new URL(url).pathname; } catch (e) { }   // without ?query (Discord's links) or #fragment
+  let name = path.replace(/\/+$/, "").split("/").pop() || "download";
+  try { name = decodeURIComponent(name); } catch (e) { }
   const res = { ok: true, url, name, size: 0, info: { kind: "url", title: name.replace(/\.md5$/i, ""), errors: [], warnings: [] } };
   if (inst.all) {
     const t = await api("GET", "/api/install-targets");
