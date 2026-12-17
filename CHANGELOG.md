@@ -6,6 +6,15 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.21.0 (2026-12-17)
+- Files shows text files before editing them: double-click (or **View**) renders Markdown as a page (headings, lists
+  and task lists, tables, code blocks, quotes, links, pictures; HTML in the file shows as text), and shows anything
+  else with line numbers and syntax colours (shell, Python, Lua, C/JS, JSON, INI/`.gptk`, YAML, XML, diffs). A
+  Markdown file's links to the device's other text files open in the viewer, and its pictures load from the device.
+- The editor colours as you type (files up to 300 KB), opens at the top, and **Preview** shows your unsaved changes.
+  **Wrap** wraps long lines in the viewer and the editor, and is remembered.
+- Reading a picture from a device (`GET .../file`) says its type (`image/png`...), so the viewer can show it.
+
 ## 1.20.0 (2026-12-11)
 - Files: dropping a folder on the list uploads it with everything in it (subfolders, empty ones too) instead of
   failing on the folder. A folder of the same name already there is merged into (asked first); the "an agent holds

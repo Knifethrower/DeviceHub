@@ -135,4 +135,12 @@ cli POST /api/devices/smoketest/fs '{"op":"rm","paths":["'"$D"'/new/empty"]}' | 
 ui POST /api/devices/smoketest/fs '{"op":"rm","paths":["'"$D"'/new"],"force":true}' | ok "user rm with force"
 [ ! -e "$D/new" ] || fail "rm left files"
 cli POST /api/lock/release '{"dev":"smoketest","dirty":"no front end on the fake device"}' >/dev/null
+
+# reading a file: pictures say their type (a Markdown file's images in the viewer), anything else is plain bytes
+printf 'x' > "$D/pic.png"; printf 'hi' > "$D/note.md"
+ctype() { python3 -c 'import os, sys, urllib.request
+r = urllib.request.urlopen("http://127.0.0.1:%s/api/devices/smoketest/file?path=%s&t=%s" % (os.environ["DEVHUB_PORT"], sys.argv[1],
+    open(os.environ["DEVHUB_DATA"] + "/token").read().strip()), timeout=20); print(r.headers["Content-Type"], r.read().decode())' "$1"; }
+[ "$(ctype "$D/pic.png")" = "image/png x" ] || fail "a picture's type"
+[ "$(ctype "$D/note.md")" = "application/octet-stream hi" ] || fail "a text file's type"
 echo "PASS files ($DEVHUB_PLATFORM)"

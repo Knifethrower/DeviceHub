@@ -105,6 +105,10 @@ agents see [AGENTS.md](AGENTS.md).
   home folder, `/tmp`, `/`, or a path you type), and upload (button or drop files on the list), download, edit text
   files, make folders and files, rename, change permissions (`755`, `+x`), copy or cut and paste into another folder,
   and delete. Ctrl/Shift-click selects several; Delete, F2 (rename) and Backspace (parent folder) work as keys.
+  Double-click (or **View**) shows a text file: Markdown as a page (its links to the device's other text files open
+  there too, and its pictures show), anything else with line numbers and colours for shell, Python, Lua, C/JS, JSON,
+  INI/`.gptk`, YAML and XML. **Edit** colours as you type (files up to 300 KB); **Wrap** wraps long lines in both and
+  is remembered; Ctrl/Cmd+S saves.
   Editing keeps a file's permissions, and saves LF line endings (a file with CRLF says so before you save). Changes
   run as the SSH user, with `sudo -n` only where that user is refused. When an agent holds the device you are asked
   before anything is changed; DeviceHub never changes `/`, top-level folders or `/proc`, `/sys`, `/dev`, `/run`.

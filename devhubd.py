@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.20.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.21.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -5106,7 +5106,12 @@ def r_file_get(h, q, dev):
     p = subprocess.Popen(ssh_args(d, rd + 'exec $S cat "$P"'), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL)
     h.send_response(200)
-    h.send_header("Content-Type", "application/octet-stream")
+    # pictures say what they are, for a Markdown file's images in the Files viewer (never SVG: opened on its own, it
+    # would run its scripts as this page)
+    ext = posixpath.splitext(path)[1].lower()
+    h.send_header("Content-Type", {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+                                   ".webp": "image/webp", ".bmp": "image/bmp"}.get(ext, "application/octet-stream"))
+    h.send_header("X-Content-Type-Options", "nosniff")
     h.send_header("Content-Length", size)
     if (q.get("dl") or [""])[0] == "1":      # the Files dialog's Download: save under the file's own name
         h.send_header("Content-Disposition", "attachment; filename*=UTF-8''%s" % urllib.parse.quote(posixpath.basename(path)))
