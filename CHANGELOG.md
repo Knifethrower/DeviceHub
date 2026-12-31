@@ -6,6 +6,11 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.21.2 (2026-12-31)
+- muOS 2612: stopping and starting the front end works again. That release has no `/etc/profile`, which the commands
+  loaded first, and its shell gave up there. Devices already added get the new commands when DeviceHub starts, unless
+  somebody edited theirs.
+
 ## 1.21.1 (2026-12-17)
 - Installing from a URL with a query works: Discord's attachment links (`.../crosscode.zip?ex=...&is=...&hm=...&`)
   were refused for their `&`, and would have been named after the query. The URL goes to harbourmaster whole (quoted
