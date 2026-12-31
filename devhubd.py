@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.21.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.21.2"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -113,12 +113,14 @@ CFW_PRESETS = {
               "fe_stop": "sudo systemctl stop emulationstation"},
     # FRONTEND is a shell function in muOS's func.sh (interactive shells have it; a plain SSH command loads it here,
     # after /etc/profile for the environment it expects). The start runs in the background so the SSH command returns.
+    # Newer releases (2612) have no /etc/profile, and busybox's sh ends the whole command when `.` finds no file:
+    # nothing after it ran, without a message.
     # frontend.sh is the front end's loop (the mux* menus come and go under it); it is gone after FRONTEND stop.
     "muOS": {"user": "root", "auth": "key", "ports_dir": "", "smb_share": "", "fe_proc": "frontend.sh",
-             "fe_start": "(. /etc/profile >/dev/null 2>&1; . /opt/muos/script/var/func.sh; FRONTEND start) >/dev/null 2>&1 </dev/null &",
+             "fe_start": "([ -r /etc/profile ] && . /etc/profile; . /opt/muos/script/var/func.sh; FRONTEND start) >/dev/null 2>&1 </dev/null &",
              # FRONTEND stop looks for the menu with `pgrep -x muxfrontend`, but the menu renames itself after its
              # screen (muxlaunch, muxplore, ...): it was left running, one more copy (drawing) per stop/start.
-             "fe_stop": ". /etc/profile >/dev/null 2>&1; . /opt/muos/script/var/func.sh && FRONTEND stop; "
+             "fe_stop": "[ -r /etc/profile ] && . /etc/profile >/dev/null 2>&1; . /opt/muos/script/var/func.sh && FRONTEND stop; "
                         "pkill -KILL -f '/opt/muos/frontend/[m]uxfrontend' 2>/dev/null; true"},
     # spruce: principal.sh loops MainUI (and runs what MainUI picked). Stop pauses the loop and ends MainUI; start
     # lets the loop go on, which starts MainUI again.
@@ -136,9 +138,13 @@ CFW_PRESETS = {
 PRESET_OLD = {
     "muOS": {
         "fe_proc": [""],
-        "fe_start": ["(. /etc/profile >/dev/null 2>&1; FRONTEND start) >/dev/null 2>&1 </dev/null &"],
+        "fe_start": ["(. /etc/profile >/dev/null 2>&1; FRONTEND start) >/dev/null 2>&1 </dev/null &",
+                     "(. /etc/profile >/dev/null 2>&1; . /opt/muos/script/var/func.sh; FRONTEND start) "
+                     ">/dev/null 2>&1 </dev/null &"],
         "fe_stop": [". /etc/profile >/dev/null 2>&1; FRONTEND stop",
-                    ". /etc/profile >/dev/null 2>&1; . /opt/muos/script/var/func.sh && FRONTEND stop"],
+                    ". /etc/profile >/dev/null 2>&1; . /opt/muos/script/var/func.sh && FRONTEND stop",
+                    ". /etc/profile >/dev/null 2>&1; . /opt/muos/script/var/func.sh && FRONTEND stop; "
+                    "pkill -KILL -f '/opt/muos/frontend/[m]uxfrontend' 2>/dev/null; true"],
     },
 }
 
