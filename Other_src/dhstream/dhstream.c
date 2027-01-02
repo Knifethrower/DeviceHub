@@ -1,7 +1,8 @@
 /*
- * dhstream — capture the handheld's display and stream it to DeviceHub, in the same packets fbstream uses, each
- * with a u16 length in front, on stdout: DeviceHub runs it over its SSH connection to the device and reads them
- * there (a UDP stream can't reach a hub behind NAT, such as one in WSL). It ends when the hub closes the connection:
+ * dhstream — capture the handheld's display and stream it to DeviceHub in the same packets fbstream uses, as UDP
+ * to the hub, or with receiver "-" on stdout, each with a u16 length in front: DeviceHub then runs it over its SSH
+ * connection to the device and reads them there (its setting live_over_ssh; UDP can't reach a hub behind NAT, such
+ * as one in WSL). On stdout it ends when the hub closes the connection:
  *
  *   config  [u8=0x01][u32 width][u32 height][u16 bpp]
  *   frame   [u8=0x02][u32 frame_id][u16 chunk][u16 total][u32 dlen][u32 orig]  zlib data
@@ -17,7 +18,7 @@
  * Frames go out only when the screen content changed, so an idle menu costs
  * little more than the capture itself.
  *
- * usage: dhstream <fps> <way|wlr|drm|fb> [wayland_dir wayland_socket] [want_w want_h]
+ * usage: dhstream <receiver_ip|-> <port> <fps> <way|wlr|drm|fb> [wayland_dir wayland_socket] [want_w want_h]
  * exit:  0 running, 2 bad usage, 3 the capture route produced nothing
  */
 #include <arpa/inet.h>
@@ -48,7 +49,8 @@ int memfd_create(const char *name, unsigned int flags);
 #define DH_NEON 1
 #endif
 
-#define CHUNK    16000                /* frame-chunk payload (a packet's length is a u16) */
+#define CHUNK_UDP 1300                /* frame-chunk payload: under one MTU */
+#define CHUNK_MAX 16000               /* on stdout (a packet's length is a u16) */
 #define MAX_FPS  30
 #define MIN_FPS  1
 #define MAX_FAIL 20                   /* consecutive route failures before giving up */
@@ -65,6 +67,9 @@ struct drm_plane_res { unsigned long long ids; unsigned int count, pad; };
 struct drm_plane     { unsigned int id, crtc, fb, crtc_mask, gamma, nfmt; unsigned long long fmts; };
 struct drm_map_dumb  { unsigned int handle, pad; unsigned long long offset; };
 
+static int sockfd = -1;               /* -1: packets go to stdout */
+static struct sockaddr_in dst;
+static unsigned chunk = CHUNK_UDP;
 static unsigned frame_id;
 
 static void die(const char *what)
@@ -73,11 +78,15 @@ static void die(const char *what)
     exit(3);
 }
 
-/* one packet to stdout, its u16 length first. A failed write means the hub closed the connection: done. */
+/* one packet: UDP, or on stdout with its u16 length first (a failed write there: the hub closed the connection) */
 static void send_dgram(const void *p, size_t n)
 {
-    static unsigned char buf[2 + 17 + CHUNK];
+    static unsigned char buf[2 + 17 + CHUNK_MAX];
     size_t off = 0;
+    if (sockfd >= 0) {
+        sendto(sockfd, p, n, 0, (struct sockaddr *)&dst, sizeof dst);
+        return;
+    }
     if (n > sizeof buf - 2) return;
     buf[0] = (unsigned char)(n >> 8); buf[1] = (unsigned char)n;
     memcpy(buf + 2, p, n);
@@ -124,7 +133,7 @@ static struct libdeflate_compressor *compressor;
 
 static void send_frame(int kind, const unsigned char *raw, size_t len)
 {
-    static unsigned char hdr[17], out[CHUNK + 17];
+    static unsigned char hdr[17], out[CHUNK_MAX + 17];
     uLongf clen;
     unsigned i, total, off, n;
     unsigned int be_id, be_orig;
@@ -140,13 +149,13 @@ static void send_frame(int kind, const unsigned char *raw, size_t len)
     frame_id++;
     be_id = htonl(frame_id);
     be_orig = htonl((unsigned)len);
-    total = (unsigned)((clen + CHUNK - 1) / CHUNK);
+    total = (unsigned)((clen + chunk - 1) / chunk);
     if (!total) total = 1;
     for (i = 0; i < total; i++) {
         unsigned int be_n;
         unsigned short be_i = htons(i), be_t = htons(total);
-        off = i * CHUNK;
-        n = (unsigned)(clen - off > CHUNK ? CHUNK : clen - off);
+        off = i * chunk;
+        n = (unsigned)(clen - off > chunk ? chunk : clen - off);
         be_n = htonl(n);
         hdr[0] = (unsigned char)kind;
         memcpy(hdr + 1, &be_id, 4);
@@ -639,19 +648,19 @@ static const struct zwlr_screencopy_frame_v1_listener wlr_frm_listener = {
 
 static void send_compressed(int kind, const unsigned char *comp, size_t clen, size_t orig)
 {
-    static unsigned char hdr[17], out[CHUNK + 17];
+    static unsigned char hdr[17], out[CHUNK_MAX + 17];
     unsigned i, total, off, n;
     unsigned int be_id, be_orig;
     frame_id++;
     be_id = htonl(frame_id);
     be_orig = htonl((unsigned)orig);
-    total = (unsigned)((clen + CHUNK - 1) / CHUNK);
+    total = (unsigned)((clen + chunk - 1) / chunk);
     if (!total) total = 1;
     for (i = 0; i < total; i++) {
         unsigned int be_n;
         unsigned short be_i = htons(i), be_t = htons(total);
-        off = i * CHUNK;
-        n = (unsigned)(clen - off > CHUNK ? CHUNK : clen - off);
+        off = i * chunk;
+        n = (unsigned)(clen - off > chunk ? chunk : clen - off);
         be_n = htonl(n);
         hdr[0] = (unsigned char)kind;
         memcpy(hdr + 1, &be_id, 4);
@@ -956,23 +965,41 @@ int main(int argc, char **argv)
     int want_w = 0, want_h = 0;
     const char *dir = NULL, *sockn = NULL;
 
-    if (argc < 3) {
-        fprintf(stderr, "usage: %s <fps> <way|wlr|drm|fb> [wayland_dir wayland_socket] [want_w want_h]   (packets go to stdout)\n", argv[0]);
+    if (argc < 5) {
+        fprintf(stderr, "usage: %s <receiver_ip|-> <port> <fps> <way|wlr|drm|fb> [wayland_dir wayland_socket] [want_w want_h]   (-: stdout)\n", argv[0]);
         return 2;
     }
-    fps = atoi(argv[1]);
+    fps = atoi(argv[3]);
     if (fps < MIN_FPS) fps = MIN_FPS;
     if (fps > MAX_FPS) fps = MAX_FPS;
-    if (!strcmp(argv[2], "drm")) mode = 1;
-    else if (!strcmp(argv[2], "fb")) mode = 2;
-    else if (!strcmp(argv[2], "wlr")) mode = 3;
-    if (argc > 4) { dir = argv[3]; sockn = argv[4]; }
-    if (argc > 6) { want_w = atoi(argv[5]); want_h = atoi(argv[6]); }
+    if (!strcmp(argv[4], "drm")) mode = 1;
+    else if (!strcmp(argv[4], "fb")) mode = 2;
+    else if (!strcmp(argv[4], "wlr")) mode = 3;
+    if (argc > 6) { dir = argv[5]; sockn = argv[6]; }
+    if (argc > 8) { want_w = atoi(argv[7]); want_h = atoi(argv[8]); }
 
     signal(SIGTERM, on_term);
     signal(SIGINT, on_term);
     signal(SIGPIPE, SIG_IGN);
-    fprintf(stderr, "[dhstream] streaming @ %d fps (%s)\n", fps, argv[2]);
+
+    if (strcmp(argv[1], "-")) {
+        memset(&dst, 0, sizeof dst);
+        dst.sin_family = AF_INET;
+        dst.sin_port = htons((unsigned short)atoi(argv[2]));
+        if (inet_aton(argv[1], &dst.sin_addr) != 1) {
+            fprintf(stderr, "[dhstream] bad ip: %s\n", argv[1]);
+            return 2;
+        }
+        sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (sockfd < 0) die("socket");
+        {
+            int b = 4 * 1024 * 1024;
+            setsockopt(sockfd, SOL_SOCKET, SO_SNDBUF, &b, sizeof b);
+        }
+    } else {
+        chunk = CHUNK_MAX;
+    }
+    fprintf(stderr, "[dhstream] streaming to %s @ %d fps (%s)\n", sockfd < 0 ? "stdout" : argv[1], fps, argv[4]);
     fflush(stderr);
 
     if (mode == 2) return fb_loop(fps);

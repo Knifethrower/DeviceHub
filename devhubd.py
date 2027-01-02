@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.22.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.22.2"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -79,6 +79,9 @@ DEFAULT_SETTINGS = {
     # Under WSL Windows Python serves them (winserve.py), so off there until switched on.
     "install_serve": PLATFORM != "wsl",
     "win_python": "",              # WSL: Windows python.exe for winserve.py ("" = found on the Windows PATH)
+    # Live screen over the device's SSH connection instead of UDP to the hub: needed where the device can't reach the
+    # hub's own address (NAT networking, such as a hub in WSL)
+    "live_over_ssh": False,
 }
 
 # Defaults filled in when a CFW is picked in the editor (every field stays editable).
@@ -4291,14 +4294,16 @@ def r_frontend(body, q, dev):
 
 
 # ---------------------------------------------------------------- live screen stream (the fbstream protocol)
-# A streamer on the device captures its own display and writes it to the stdout of the hub's SSH command (each packet
-# with a u16 length in front), in the packets of Knifethrower's fbstream / fb_receiver: a config line [u8=1][w][h][bpp], then zlib-compressed frame chunks
+# A streamer on the device captures its own display and sends it to the hub over UDP, or (setting live_over_ssh) writes
+# it to the stdout of the hub's SSH command, each packet with a u16 length in front; in the packets of Knifethrower's
+# fbstream / fb_receiver: a config line [u8=1][w][h][bpp], then zlib-compressed frame chunks
 # [u8=2][frame][chunk][total][dlen][orig]. A binary is pushed to /tmp on the device once per boot:
 #   fb   /dev/fb0 console, read by the user's fbstream binary as-is
 #   drm  the scanned-out plane, read through the legacy dumb-buffer calls (old Rockchip 4.4 kernels too)
 #   way  the Wayland compositor's picture, one grim shot per frame (sway never writes to /dev/fb0)
 # Frames only go out when the content changed, so an idle screen costs the capture alone.
 
+STREAM_PORT_FIRST = 9876          # UDP receivers' first port (not over SSH)
 # The streamers run with sudo for a non-root SSH user (dArkOS's ark), so stopping them needs it too. One from an older
 # hub (UDP) or a dropped connection is stopped before a new one starts
 STREAM_KILL = 'S=""; [ "$(id -u)" = 0 ] || S="sudo -n"; for n in dhstream fbstream dhcap; do $S pkill "$n" 2>/dev/null; done; true'
@@ -4330,16 +4335,22 @@ echo "live none $u $a"
 
 
 class StreamReceiver(threading.Thread):
-    """One device's live view: reads the streamer's packets from its SSH command's stdout (each with a u16 length in
-    front), reassembles frames like fb_receiver.py does and turns the newest one into a JPEG or PNG for the web UI
-    (server side, so the device stays light). Over SSH, not UDP to the hub: a device can't reach a hub behind NAT
-    (WSL), and the streamer ends by itself when the connection closes."""
+    """One device's live view: takes the streamer's packets on its own UDP port, or (setting live_over_ssh) from its
+    SSH command's stdout, each with a u16 length in front; reassembles frames like fb_receiver.py does and turns the
+    newest one into a JPEG or PNG for the web UI (server side, so the device stays light). Over SSH works where the
+    device can't reach the hub (NAT: a hub in WSL), and the streamer ends by itself when the connection closes."""
     daemon = True
 
-    def __init__(self, dev, fps, mode):
+    def __init__(self, dev, fps, mode, port=None, src=None):
         super().__init__()
         self.dev, self.fps, self.mode = dev, fps, mode
-        self.proc = None         # the ssh process running the streamer
+        self.port = port         # UDP port; None: over SSH
+        self.proc = None         # over SSH: the ssh process running the streamer
+        self.latched = None      # UDP: the one sender taken (see accept)
+        self.others = {}         # UDP: other senders, first seen
+        self.src = src           # UDP: the device's address: packets from anywhere else are dropped (a streamer left
+                                 # running elsewhere sends to the same port; its frames showed in another device's view)
+        self.bound = port is None
         self.lock = threading.Lock()
         self.stop = False
         self.cfg = None          # (w, h, bpp) from the config packet
@@ -4355,7 +4366,27 @@ class StreamReceiver(threading.Thread):
         self.ended = False       # the streamer's output ended (it quit, or the connection dropped)
         self.last_pkt = 0.0      # arrival of any packet, including the static-screen keepalive
 
+    LATCH_WAIT = 1.5             # s: how long another sender waits for the device's own address to show up
+
+    def accept(self, ip):
+        """Take packets from one sender only, so a streamer left running elsewhere can't show in this view. The
+        device's own address wins; but the stream can come from somewhere else (NAT, adb forwarding, WSL, a
+        network mode), so if only another sender shows up, it is taken after LATCH_WAIT."""
+        if self.latched:
+            return ip == self.latched
+        if not self.src or ip == self.src:
+            self.latched = ip
+            return True
+        first = self.others.setdefault(ip, time.monotonic())
+        if time.monotonic() - first >= self.LATCH_WAIT and len(self.others) == 1:
+            self.latched = ip
+            log("stream", self.dev, "stream comes from %s, not %s: taking it" % (ip, self.src))
+            return True
+        return False
+
     def run(self):
+        if self.port is not None:
+            return self.run_udp()
         out = self.proc.stdout
         try:
             while not self.stop:
@@ -4379,6 +4410,31 @@ class StreamReceiver(threading.Thread):
                 except (subprocess.TimeoutExpired, OSError, ValueError):
                     e = ""
                 self.err = "the streamer stopped (exit %s)%s" % (self.proc.returncode, ": " + e[-200:] if e else "")
+
+    def run_udp(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 * 1024 * 1024)
+            s.bind(("0.0.0.0", self.port))
+        except OSError as e:
+            self.err = "cannot listen on UDP %d: %s" % (self.port, e)
+            return
+        self.bound = True
+        s.settimeout(0.5)
+        try:
+            while not self.stop:
+                try:
+                    pkt, addr = s.recvfrom(65536)
+                except socket.timeout:
+                    continue
+                if not self.accept(addr[0]):
+                    continue
+                try:
+                    self.feed(pkt)
+                except Exception:
+                    log("stream", self.dev, "bad packet", traceback.format_exc()[-300:])
+        finally:
+            s.close()
 
     def feed(self, pkt):
         self.last_pkt = time.monotonic()
@@ -4436,7 +4492,8 @@ class StreamReceiver(threading.Thread):
         w, h, bpp = cfg or (0, 0, 0)
         now = time.monotonic()
         recent = [t for t in clock if now - t <= 3]
-        return {"mode": self.mode, "fps": self.fps, "measured": round(len(recent) / 3, 1), "ended": self.ended,
+        return {"mode": self.mode, "port": self.port, "fps": self.fps, "measured": round(len(recent) / 3, 1),
+                "ended": self.ended,
                 "w": w, "h": h, "bpp": bpp,
                 "frames": n, "fid": frame[0] if frame else 0, "recent": len(recent),
                 "age": round(now - clock[-1], 1) if clock else None, "error": self.err or None,
@@ -4475,6 +4532,41 @@ class StreamReceiver(threading.Thread):
                 p.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 pass
+
+
+def stream_port():
+    used = {s.port for s in STREAMS.values()}
+    p = STREAM_PORT_FIRST
+    while True:
+        if p not in used:
+            # a receiver that was just stopped may not have released its socket yet, so probe the
+            # port for real instead of trusting STREAMS alone
+            t = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                t.bind(("0.0.0.0", p))
+                return p
+            except OSError:
+                pass
+            finally:
+                t.close()
+        p += 1
+
+
+def server_ip_for(host):
+    """The hub's address on the network path to the device: the src of its own route to it."""
+    try:
+        p = subprocess.run(["ip", "-o", "route", "get", host], capture_output=True, text=True, timeout=5)
+        m = re.search(r"src (\S+)", p.stdout)
+        if m:
+            return m.group(1)
+    except (OSError, subprocess.TimeoutExpired):
+        pass                            # no `ip` (the server image): ask the kernel through a socket instead
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as t:
+            t.connect((host, 9))        # UDP: nothing is sent, the kernel just picks the route
+            return t.getsockname()[0]
+    except OSError:
+        return None
 
 
 # Writing a helper to /tmp: sudo only when the file (or, if it isn't there yet, its folder) isn't the user's to write.
@@ -4531,8 +4623,16 @@ def r_live_start(body, q, dev):
     for other in [x for x in list(STREAMS) if x != dev]:   # one live view at a time: the CPU budget
         stream_stop(other, quiet=True)
     stream_stop(dev, quiet=True, d=d)
+    over_ssh = bool(H.settings.get("live_over_ssh"))
     with H.lock:
-        s = StreamReceiver(dev, fps, "?")
+        if over_ssh:
+            s = StreamReceiver(dev, fps, "?")
+        else:       # the receiver is reserved first, so two starts can never pick the same UDP port
+            try:
+                src = socket.gethostbyname(d["host"])
+            except OSError:
+                src = None          # can't tell: take what comes
+            s = StreamReceiver(dev, fps, "?", stream_port(), src)
         STREAMS[dev] = s
     try:
         rc, out, err = ssh_run(d, "sh -s -- %s" % shlex.quote(want), inp=STREAM_PROBE_SH.encode(), timeout=30)
@@ -4542,6 +4642,13 @@ def r_live_start(body, q, dev):
         mode, uid, arch = f[1], f[2], (f[3] if len(f) > 3 else "aarch64")
         if mode == "none":
             raise ApiError(400, "no live capture route on the device (no Wayland compositor, /dev/dri or /dev/fb0)")
+        if over_ssh:
+            to = ["-", "0"]         # stdout
+        else:
+            ip = server_ip_for(d["host"])
+            if not ip:
+                raise ApiError(500, "cannot find the hub's address on the way to the device")
+            to = [ip, str(s.port)]
         if mode in ("auto", "drm", "fb"):
             # dhcap (static: any CFW's libc): the DRM plane or /dev/fb0 that shows the screen, picked like a
             # screenshot is, and looked at again every few seconds
@@ -4549,21 +4656,38 @@ def r_live_start(body, q, dev):
             if not os.path.exists(os.path.join(HERE, "stream", name)):
                 raise ApiError(400, "no live view streamer for %s devices" % arch)
             remote = "/tmp/dhcap"
-            args = [remote, str(fps), mode] + re.findall(r"\d+", d.get("screen") or "")[:2]
+            args = [remote] + to + [str(fps), mode] + re.findall(r"\d+", d.get("screen") or "")[:2]
         else:
             name, remote = "dhstream-aarch64", "/tmp/dhstream"
             if len(f) < 6:
                 raise ApiError(500, "stream probe gave no compositor socket")
-            args = [remote, str(fps), mode, f[4], f[5]]
+            args = [remote] + to + [str(fps), mode, f[4], f[5]]
         s.mode = mode
         upload_streamer(d, name, remote)
-        # the streamer writes its packets to this SSH command's stdout (its log to the device's /tmp/.dhstream.log)
-        # and quits once the connection closes
         pre = "" if uid == "0" else "sudo -n "
-        run = STREAM_KILL + "; sleep 0.2; exec %s%s 2>/tmp/.dhstream.log" % (pre, " ".join(shlex.quote(x) for x in args))
-        s.proc = subprocess.Popen(ssh_args(d, run), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, bufsize=0)
-        s.start()
+        inner = "exec %s%s 2>/tmp/.dhstream.log" % (pre, " ".join(shlex.quote(x) for x in args))
+        if over_ssh:
+            # the streamer writes its packets to this SSH command's stdout (its log to the device's /tmp/.dhstream.log)
+            # and quits once the connection closes
+            s.proc = subprocess.Popen(ssh_args(d, STREAM_KILL + "; sleep 0.2; " + inner), stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+            s.start()
+        else:
+            s.start()
+            for _ in range(50):             # the receiver binds in its thread; fail loudly if it cannot
+                if s.bound or s.err:
+                    break
+                time.sleep(0.02)
+            if s.err:
+                raise ApiError(500, s.err)
+            run = STREAM_KILL + "; sleep 0.2; nohup sh -c %s >/dev/null 2>&1 &" % shlex.quote(inner)
+            try:
+                rc, _, err2 = ssh_run(d, run, timeout=15)
+            except subprocess.TimeoutExpired:
+                rc, err2 = -1, b"timed out"
+            if rc != 0:
+                raise ApiError(500, "starting the streamer on the device failed: %s" %
+                               err2.decode("utf-8", "replace").strip()[-200:])
         # report the first frames straight away so the UI knows the route is alive
         end = now() + 8
         while now() < end and s.frame is None and not s.ended:
@@ -4579,15 +4703,17 @@ def r_live_start(body, q, dev):
             if s.ended:
                 raise ApiError(500, "the %s route stopped before its first frame%s" % (
                     mode, ": " + (lg or s.err) if (lg or s.err) else ""))
-            raise ApiError(500, "the %s route started but sent no frames after 8 s%s" % (
-                mode, (": " + lg) if lg else " (pick another route in the device's settings)"))
+            hint = "" if over_ssh else (" (the device may not reach this hub at %s: a hub behind NAT, such as one in WSL, "
+                                        "needs Settings > Live screen over SSH)" % to[0])
+            raise ApiError(500, "the %s route started but sent no frames after 8 s%s%s" % (
+                mode, (": " + lg) if lg else " (pick another route in the device's settings)", hint))
         w, h, _ = s.cfg or (0, 0, 0)
         fell_back = want != "auto" and mode != want
         if fell_back:
             log("stream", dev, "asked for %s, device offers %s" % (want, mode))
         event(dev, "stream", "live stream (%s, %d fps) by %s" % (mode, fps, c["name"]), c["name"])
         return with_notices(c, {"ok": True, "mode": mode, "requested": want, "fell_back": fell_back,
-                                "fps": fps, "w": w, "h": h})
+                                "port": s.port, "over_ssh": over_ssh, "fps": fps, "w": w, "h": h})
     except BaseException:
         stream_stop(dev, quiet=True, d=d)
         raise

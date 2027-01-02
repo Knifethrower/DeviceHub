@@ -6,6 +6,11 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.22.2 (2027-01-02)
+- Live screen over SSH (1.22.0) is a setting, **Live screen over SSH** (`live_over_ssh`), off by default: the streamers
+  send UDP to the hub as before, and over SSH when it is on. Turn it on for a hub the devices can't reach, such as one
+  in WSL; a UDP view that gets no frames says so. The streamers take both (`-` as the receiver: stdout).
+
 ## 1.22.1 (2027-01-02)
 - Restarting the hub under WSL no longer cuts Windows off from it. While the port was closed for a moment,
   `wslrelay.exe` (which carries Windows' `127.0.0.1:8765` into WSL) broke: it kept taking connections from the

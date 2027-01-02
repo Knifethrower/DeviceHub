@@ -7,7 +7,7 @@ reassembly, lagged-frame discard, undo-pan rotation (portrait panel on a landsca
 the PNG it produces, and that the end of the stream is noticed.
 Import works at all thanks to the fb_receiver protocol details documented in devhubd.py.
 """
-import os, struct, sys, time, zlib
+import os, socket, struct, sys, time, zlib
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -196,4 +196,49 @@ s2.close()
 s2.join(2)
 if s2.is_alive() or s2.err:
     fail("closing the view left the reader running or gave an error: %r" % s2.err)
+
+# UDP (the default): a receiver on its own port takes the device's packets
+W2, H2 = 4, 4
+u = dh.StreamReceiver("t3", 4, "drm", port=19871, src="127.0.0.1")
+u.start()
+for _ in range(50):
+    if u.bound or u.err:
+        break
+    time.sleep(0.02)
+if not u.bound:
+    fail("the UDP receiver did not bind: %s" % u.err)
+sb = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sb.sendto(pack_cfg(W2, H2, 32), ("127.0.0.1", 19871))
+time.sleep(0.1)
+for p in frame_packets(5, b"\x01\x02\x03\xff" * (W2 * H2)):
+    sb.sendto(p, ("127.0.0.1", 19871))
+end = time.time() + 2
+while time.time() < end and u.frame is None:
+    time.sleep(0.05)
+if not u.frame or u.frame[0] != 5 or u.status()["port"] != 19871:
+    fail("no frame over UDP: %r" % (u.status(),))
+u.close()
+u.join(2)
+
+# another device's streamer sending to the same port: dropped (only the device's own address is taken)...
+other = dh.StreamReceiver("t4", 4, "drm", port=19872, src="10.255.255.1")
+other.start()
+for _ in range(50):
+    if other.bound:
+        break
+    time.sleep(0.02)
+sb.sendto(pack_cfg(W2, H2, 32), ("127.0.0.1", 19872))
+time.sleep(0.3)
+if other.cfg is not None:
+    fail("a packet from another address was taken at once")
+# ...but when it's the only sender (NAT, adb forwarding), it is taken after a short wait, and then only it
+time.sleep(dh.StreamReceiver.LATCH_WAIT)
+sb.sendto(pack_cfg(W2, H2, 32), ("127.0.0.1", 19872))
+time.sleep(0.3)
+if other.cfg is None or other.latched != "127.0.0.1":
+    fail("the only sender was never taken")
+if other.accept("10.255.255.9"):
+    fail("a second sender was taken after latching")
+other.close()
+sb.close()
 print("stream-receiver test OK")
