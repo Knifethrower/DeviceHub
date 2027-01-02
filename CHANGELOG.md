@@ -6,6 +6,15 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.22.0 (2027-01-02)
+- Live screen comes over the device's SSH connection instead of UDP to the hub. A hub in WSL (NAT networking) gave
+  the device its WSL address, which no handheld can reach: every live view failed with "sent no frames after 8 s".
+  `dhcap` and `dhstream` now write their packets to stdout, each with its length in front, and quit when the
+  connection closes, so a view that is closed or drops leaves no streamer running. Frame chunks are 16 KB instead
+  of one MTU. The view says when the stream ends partway (**Restart** starts it again).
+- `Other_src/build-streamers.sh` builds all four streamer binaries in throwaway Ubuntu containers (`dhstream` on
+  20.04, so it still needs only glibc 2.27).
+
 ## 1.21.1 (2026-12-17)
 - Installing from a URL with a query works: Discord's attachment links (`.../crosscode.zip?ex=...&is=...&hm=...&`)
   were refused for their `&`, and would have been named after the query. The URL goes to harbourmaster whole (quoted

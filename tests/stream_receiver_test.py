@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Unit test: the fbstream UDP protocol as DeviceHub reads it.
+"""Unit test: the fbstream protocol as DeviceHub reads it from the streamer's SSH command.
 
-Sends a config packet and chunked, zlib-compressed frames to a locally bound StreamReceiver (the same
-class the UI's live view serves from) and checks reassembly, lagged-frame discard, undo-pan rotation
-(portrait panel on a landscape screen) and the BGR pixel order of the PNG it produces.
+Writes a config packet and chunked, zlib-compressed frames (each with its u16 length in front, as dhcap and dhstream
+write them to stdout) into a pipe a StreamReceiver reads (the same class the UI's live view serves from) and checks
+reassembly, lagged-frame discard, undo-pan rotation (portrait panel on a landscape screen), the BGR pixel order of
+the PNG it produces, and that the end of the stream is noticed.
 Import works at all thanks to the fb_receiver protocol details documented in devhubd.py.
 """
-import os, socket, struct, sys, time, zlib
+import os, struct, sys, time, zlib
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -55,11 +56,39 @@ def pixel(row, x):
     return tuple(row[1 + x * 3:1 + x * 3 + 3])
 
 
-s = dh.StreamReceiver("t", 19871, 4, "drm")
+class FakeProc:
+    """Stands in for the ssh process: its stdout is a pipe this test writes to."""
+    def __init__(self):
+        r, self.w = os.pipe()
+        self.stdout = os.fdopen(r, "rb", buffering=0)
+        self.stderr = open(os.devnull, "rb")
+        self.returncode = None
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self.returncode = 0 if self.returncode is None else self.returncode
+        return self.returncode
+
+    def kill(self):
+        self.end()
+
+    def end(self):
+        if self.w is not None:
+            os.close(self.w)
+            self.w = None
+
+
+def send(pkt):
+    os.write(proc.w, struct.pack("!H", len(pkt)) + pkt)
+
+
+proc = FakeProc()
+s = dh.StreamReceiver("t", 4, "drm")
+s.proc = proc
 dh.fb_to_jpeg = lambda *a, **k: None   # these assertions are about the PNG fallback bytes
 s.start()
-sb = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-time.sleep(0.2)
 
 # a portrait frame (4x8, bpp 32) that the desk shows on a landscape screen ("8x4"): rotation expected.
 # fb order BGR(X): red pixel = 0,0,255,255 in the device's bytes, blue = 255,0,0,255, rest a quiet grey.
@@ -74,10 +103,10 @@ def put(x, y, px):
 put(0, 0, (40, 40, 40, 255))
 put(2, 5, (0, 0, 255, 255))         # rgb red, in the device's BGR bytes
 put(2, 6, (255, 0, 0, 255))         # rgb blue
-sb.sendto(pack_cfg(W, H, bpp), ("127.0.0.1", 19871))
+send(pack_cfg(W, H, bpp))
 time.sleep(0.1)
 for p in frame_packets(7, bytes(raw)):
-    sb.sendto(p, ("127.0.0.1", 19871))
+    send(p)
 
 end = time.time() + 2
 while time.time() < end and s.frame is None:
@@ -112,23 +141,23 @@ if pixel(rows[0], 7) != (40, 40, 40):
 
 # fb_receiver's discard rules: a fully-old frame (done_fid - 10) and a late-completed stale frame do nothing
 for p in frame_packets(20, bytes(raw)):
-    sb.sendto(p, ("127.0.0.1", 19871))
+    send(p)
 time.sleep(0.2)
 if s.frame[0] != 20:
     fail("frame 20 did not complete")
 for p in frame_packets(9, bytes(raw)):          # 9 <= 20 - 10: straight to the bin
-    sb.sendto(p, ("127.0.0.1", 19871))
+    send(p)
 time.sleep(0.2)
 if s.frame[0] != 20:
     fail("a lagged frame (fid 9 after 20) was not discarded")
 
 # a newer frame with a partial chunk count is cached, then a stale whole frame in between changes nothing
 for p in frame_packets(103, bytes(raw)):
-    sb.sendto(p, ("127.0.0.1", 19871))
+    send(p)
 time.sleep(0.2)
 saved_fid, saved_raw = s.frame
 for p in frame_packets(97, bytes(raw)):
-    sb.sendto(p, ("127.0.0.1", 19871))
+    send(p)
 time.sleep(0.2)
 if s.frame != (saved_fid, saved_raw):
     fail("a stale frame reassembled late overwrote a newer one")
@@ -140,7 +169,7 @@ if p2 is not p1:
     fail("two polls of the same frame were not served from the cache")
 next_frame = b"\x11\x22\x33\x44" * (W * H)
 for p in frame_packets(104, next_frame):
-    sb.sendto(p, ("127.0.0.1", 19871))
+    send(p)
 time.sleep(0.2)
 if s.frame[0] != 104:
     fail("frame 104 did not complete")
@@ -148,24 +177,23 @@ second = s.image({"screen": "8x4"})
 if second is p1:
     fail("a new frame was not re-encoded (needed for real image changes)")
 
-s.close()
+# the streamer quitting (or the connection dropping) ends the stream, and says so
+proc.end()
+end = time.time() + 2
+while time.time() < end and not s.ended:
+    time.sleep(0.05)
+if not s.ended or not s.status()["ended"]:
+    fail("the end of the streamer's output went unnoticed")
+if "stopped" not in s.err:
+    fail("no error for a stream that ended by itself: %r" % s.err)
 
-# another device's streamer sending to the same port: dropped (only the device's own address is taken)
-other = dh.StreamReceiver("t2", 19872, 4, "drm", src="10.255.255.1")
-other.start()
-for _ in range(50):
-    if other.bound:
-        break
-    time.sleep(0.02)
-sb.sendto(pack_cfg(W, H, bpp), ("127.0.0.1", 19872))
-time.sleep(0.3)
-assert other.cfg is None and other.frame is None, "a packet from another address was taken at once"
-# ...but when it's the only sender (NAT, adb forwarding), it is taken after a short wait, and then only it
-time.sleep(dh.StreamReceiver.LATCH_WAIT)
-sb.sendto(pack_cfg(W, H, bpp), ("127.0.0.1", 19872))
-time.sleep(0.3)
-assert other.cfg is not None and other.latched == "127.0.0.1", "the only sender was never taken"
-assert not other.accept("10.255.255.9"), "a second sender was taken after latching"
-other.close()
-sb.close()
+# closing the view ends the ssh process, and that is no error
+proc2 = FakeProc()
+s2 = dh.StreamReceiver("t2", 4, "drm")
+s2.proc = proc2
+s2.start()
+s2.close()
+s2.join(2)
+if s2.is_alive() or s2.err:
+    fail("closing the view left the reader running or gave an error: %r" % s2.err)
 print("stream-receiver test OK")

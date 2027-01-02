@@ -9,13 +9,15 @@
  * the screen. The choice is looked at again every few seconds, so a game that switches route is followed. A screen
  * that is really one color still goes out (the hub needs a first frame).
  *
- * Packets are fbstream's (DeviceHub's StreamReceiver reads them):
+ * Packets are fbstream's (DeviceHub's StreamReceiver reads them), each with a u16 length in front, on stdout: DeviceHub
+ * runs dhcap over its SSH connection to the device and reads them there (a UDP stream to the hub can't reach a hub
+ * behind NAT, such as one in WSL). dhcap ends when the hub closes the connection (the next write fails).
  *   config  [u8=0x01][u32 width][u32 height][u16 bpp=16]          also every 2 s as the keepalive
  *   frame   [u8=0x02 key | 0x03 xor delta][u32 frame_id][u16 chunk][u16 total][u32 dlen][u32 orig]  zlib data
  * Frames are RGB565 (half of XRGB8888), sent only when the picture changed; a delta is the XOR with the last frame
  * sent (mostly zeros: tiny once compressed), with a key frame every 8 and whenever a delta isn't smaller.
  *
- * usage: dhcap <receiver_ip> <port> <fps> [auto|drm|fb] [screen_w screen_h] [-v]
+ * usage: dhcap <fps> [auto|drm|fb] [screen_w screen_h] [-v]
  * exit:  2 bad usage, 3 nothing on the device can be read
  */
 #include <arpa/inet.h>
@@ -35,7 +37,7 @@
 #include <unistd.h>
 #include "libdeflate.h"
 
-#define CHUNK      1300            /* frame-chunk payload, under one MTU */
+#define CHUNK      16000           /* frame-chunk payload (a packet's length is a u16) */
 #define MAX_FPS    30
 #define RESCAN_S   3               /* look at every source again this often */
 #define KEY_EVERY  8
@@ -65,8 +67,6 @@ static int verbose;
 #define VLOG(...) do { if (verbose) LOG(__VA_ARGS__); } while (0)
 
 /* ── output ─────────────────────────────────────────────────────────────────── */
-static int sockfd;
-static struct sockaddr_in dst;
 static unsigned frame_id;
 static struct libdeflate_compressor *deflater;
 static unsigned char *zbuf;
@@ -75,11 +75,25 @@ static size_t zcap;
 static void put32(unsigned char *p, uint32_t v) { v = htonl(v); memcpy(p, &v, 4); }
 static void put16(unsigned char *p, uint16_t v) { v = htons(v); memcpy(p, &v, 2); }
 
+/* one packet to stdout: p[0..1] is room for its length. A failed write means the hub closed the connection: done. */
+static void out_pkt(unsigned char *p, size_t n)
+{
+    size_t off = 0;
+    put16(p, (uint16_t)n);
+    n += 2;
+    while (off < n) {
+        ssize_t w = write(1, p + off, n - off);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) _exit(0);
+        off += (size_t)w;
+    }
+}
+
 static void send_config(int w, int h)
 {
-    unsigned char p[11];
-    p[0] = 1; put32(p + 1, (uint32_t)w); put32(p + 5, (uint32_t)h); put16(p + 9, 16);
-    sendto(sockfd, p, sizeof p, 0, (struct sockaddr *)&dst, sizeof dst);
+    unsigned char p[2 + 11];
+    p[2] = 1; put32(p + 3, (uint32_t)w); put32(p + 7, (uint32_t)h); put16(p + 11, 16);
+    out_pkt(p, 11);
 }
 
 /* compressed size, or 0 */
@@ -97,7 +111,7 @@ static size_t deflate_frame(const unsigned char *raw, size_t len)
 
 static void send_chunks(int kind, size_t clen, size_t orig)
 {
-    unsigned char out[17 + CHUNK];
+    unsigned char buf[2 + 17 + CHUNK], *out = buf + 2;
     unsigned total = (unsigned)((clen + CHUNK - 1) / CHUNK), i;
     if (!total) total = 1;
     frame_id++;
@@ -107,7 +121,7 @@ static void send_chunks(int kind, size_t clen, size_t orig)
         put32(out + 1, frame_id); put16(out + 5, (uint16_t)i); put16(out + 7, (uint16_t)total);
         put32(out + 9, (uint32_t)n); put32(out + 13, (uint32_t)orig);
         memcpy(out + 17, zbuf + off, n);
-        sendto(sockfd, out, 17 + n, 0, (struct sockaddr *)&dst, sizeof dst);
+        out_pkt(buf, 17 + n);
     }
 }
 
@@ -370,23 +384,16 @@ int main(int argc, char **argv)
 
     for (i = 1; i < argc; i++)
         if (!strcmp(argv[i], "-v")) { verbose = 1; memmove(argv + i, argv + i + 1, (size_t)(argc - i) * sizeof *argv); argc--; i--; }
-    if (argc < 4) {
-        fprintf(stderr, "usage: %s <receiver_ip> <port> <fps> [auto|drm|fb] [screen_w screen_h] [-v]\n", argv[0]);
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s <fps> [auto|drm|fb] [screen_w screen_h] [-v]   (packets go to stdout)\n", argv[0]);
         return 2;
     }
-    fps = atoi(argv[3]);
+    fps = atoi(argv[1]);
     if (fps < 1) fps = 1;
     if (fps > MAX_FPS) fps = MAX_FPS;
-    if (argc > 4) mode = !strcmp(argv[4], "drm") ? 1 : !strcmp(argv[4], "fb") ? 2 : 0;
-    if (argc > 6) { want_w = atoi(argv[5]); want_h = atoi(argv[6]); }
+    if (argc > 2) mode = !strcmp(argv[2], "drm") ? 1 : !strcmp(argv[2], "fb") ? 2 : 0;
+    if (argc > 4) { want_w = atoi(argv[3]); want_h = atoi(argv[4]); }
 
-    memset(&dst, 0, sizeof dst);
-    dst.sin_family = AF_INET;
-    dst.sin_port = htons((uint16_t)atoi(argv[2]));
-    if (inet_aton(argv[1], &dst.sin_addr) != 1) { LOG("bad address %s", argv[1]); return 2; }
-    sockfd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sockfd < 0) { LOG("socket: %s", strerror(errno)); return 3; }
-    { int b = 4 << 20; setsockopt(sockfd, SOL_SOCKET, SO_SNDBUF, &b, sizeof b); }
     deflater = libdeflate_alloc_compressor(1);
     signal(SIGTERM, on_term);
     signal(SIGINT, on_term);
@@ -396,7 +403,7 @@ int main(int argc, char **argv)
     if (cur < 0) { LOG("nothing to capture: no readable DRM plane or /dev/fb0 (root needed for DRM)"); return 3; }
     cur_src = cands[cur];
     grab(&cur_src);                              /* fw/fh are the last candidate's until the chosen one is read */
-    LOG("streaming %s %u (%dx%d) to %s:%s at %d fps", kind_name[cur_src.kind], cur_src.id, fw, fh, argv[1], argv[2], fps);
+    LOG("streaming %s %u (%dx%d) at %d fps", kind_name[cur_src.kind], cur_src.id, fw, fh, fps);
     next_scan = now_s() + RESCAN_S;
 
     for (;;) {

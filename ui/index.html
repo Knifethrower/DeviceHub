@@ -1233,6 +1233,10 @@ async function startLive(dev) {
     const st = await api("GET", `/api/devices/${dev}/live?log=1`);   // the server only reads the device's log when frames went quiet
     if (st.ok === false) return;
     if (!st.active) { $("#livestat").textContent = "stream stopped"; clearTimeout(liveTimer); clearInterval(liveStatTimer); liveGen++; return; }
+    if (st.ended) {   // the streamer quit or the SSH connection dropped: Restart starts it again
+      $("#livestat").textContent = `stream ended${st.error ? ": " + st.error : ""}${st.device_log ? " (device: " + st.device_log + ")" : ""} · Restart to try again`;
+      clearTimeout(liveTimer); clearInterval(liveStatTimer); liveGen++; return;
+    }
     if (st.device_log) {
       if (!liveAsked) { liveAsked = true; $("#livestat").textContent = `no signal from the device: ${st.device_log}`; }
       return;
