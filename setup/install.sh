@@ -8,11 +8,12 @@ set -e
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 UNIT=/etc/systemd/system/devhub.service
+SOCK=/etc/systemd/system/devhub.socket
 RUN_AS=${SUDO_USER:-$(id -un)}
 
 if [ "$1" = "--remove" ]; then
-    systemctl disable --now devhub 2>/dev/null || true
-    rm -f "$UNIT"
+    systemctl disable --now devhub devhub.socket 2>/dev/null || true
+    rm -f "$UNIT" "$SOCK"
     systemctl daemon-reload
     echo "DeviceHub service removed (settings, devices and passwords stay in $HERE/data)."
     exit 0
@@ -49,9 +50,13 @@ fi
 
 sed -e "s|@DIR@|$HERE|g" -e "s|@USER@|$RUN_AS|g" -e "s|@PYTHON@|$(command -v python3)|g" \
     "$HERE/setup/devhub.service.in" > "$UNIT"
+sed -e "s|@PORT@|8765|g" "$HERE/setup/devhub.socket.in" > "$SOCK"
 systemctl daemon-reload
-systemctl enable devhub >/dev/null 2>&1
-systemctl restart devhub
+systemctl enable devhub.socket devhub >/dev/null 2>&1
+# the socket unit takes the port, so the running hub (if any) stops first
+systemctl stop devhub
+systemctl restart devhub.socket
+systemctl start devhub
 
 for i in 1 2 3 4 5 6 7 8 9 10; do
     if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8765/api/ping", timeout=2)' 2>/dev/null; then

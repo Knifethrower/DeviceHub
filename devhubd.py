@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.22.0"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.22.1"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -6889,6 +6889,7 @@ def upkeep_job(dev):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 128    # the default 5 is small for a dozen sessions polling at once
 
     def handle_error(self, request, client_address):
         """A browser closing a tab or reloading drops its connections: that's not an error (socketserver printed a
@@ -6900,6 +6901,18 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 HTTPD = None
+
+
+def systemd_socket():
+    """The listening socket systemd passed in (setup/devhub.socket.in), or None when the hub listens itself. Under WSL
+    a closed port confused wslrelay.exe: after a hub restart Windows' connections to 127.0.0.1:8765 hung until WSL
+    restarted. With the socket held by systemd the port never closes."""
+    if not hasattr(systemd_socket, "sock"):
+        passed = os.environ.get("LISTEN_PID") == str(os.getpid()) and int(os.environ.get("LISTEN_FDS") or 0) >= 1
+        systemd_socket.sock = socket.socket(fileno=3) if passed else None     # 3: SD_LISTEN_FDS_START
+        for k in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+            os.environ.pop(k, None)                       # not for the ssh and helper processes the hub starts
+    return systemd_socket.sock
 
 
 def main():
@@ -6964,10 +6977,16 @@ def main():
     import_lock_files()
     save_state()
     try:
-        HTTPD = Server((BIND, PORT), Handler)
+        HTTPD = Server((BIND, PORT), Handler, bind_and_activate=not systemd_socket())
     except OSError as e:
         print("DeviceHub: cannot listen on %s:%d (%s) - already running?" % (BIND, PORT, e), file=sys.stderr)
         sys.exit(1)
+    sock = systemd_socket()
+    if sock:       # the service's devhub.socket holds the port: it stays open while the hub restarts
+        HTTPD.socket.close()
+        HTTPD.socket = sock
+        HTTPD.server_address = sock.getsockname()[:2]
+        HTTPD.server_name, HTTPD.server_port = HTTPD.server_address
     signal.signal(signal.SIGTERM, lambda *a: threading.Thread(target=HTTPD.shutdown, daemon=True).start())
     threading.Thread(target=loop, daemon=True).start()
     log("DeviceHub %s (%s) listening on http://%s:%d, data in %s, %d devices" % (

@@ -6,6 +6,13 @@ tag `vX.Y.Z` on its commit. When you change DeviceHub: raise `VERSION`, add an e
 
 Releases before 1.8.0 were tagged afterwards, on the commit each one ended with; their code still says 1.0.
 
+## 1.22.1 (2027-01-02)
+- Restarting the hub under WSL no longer cuts Windows off from it. While the port was closed for a moment,
+  `wslrelay.exe` (which carries Windows' `127.0.0.1:8765` into WSL) broke: it kept taking connections from the
+  dashboard and `devhub` but never passed them on, until WSL restarted. The service now gets its port from a systemd
+  socket unit (`setup/devhub.socket.in`, installed by `setup/install.sh`), which holds it open while the hub
+  restarts. A hub started by hand listens itself, as before. The port's backlog is 128 instead of 5.
+
 ## 1.22.0 (2027-01-02)
 - Live screen comes over the device's SSH connection instead of UDP to the hub. A hub in WSL (NAT networking) gave
   the device its WSL address, which no handheld can reach: every live view failed with "sent no frames after 8 s".

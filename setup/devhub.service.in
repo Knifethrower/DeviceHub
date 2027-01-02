@@ -1,6 +1,8 @@
 [Unit]
 Description=DeviceHub: handheld test devices (locks, shared SSH, web UI on 127.0.0.1:8765)
-After=network.target
+After=network.target devhub.socket
+# the port comes from devhub.socket, which keeps it open while the hub restarts
+Requires=devhub.socket
 RequiresMountsFor=@DIR@
 ConditionPathExists=@DIR@/devhubd.py
 

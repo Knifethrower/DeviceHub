@@ -1,0 +1,12 @@
+[Unit]
+Description=DeviceHub's port (held open while the hub restarts)
+# Under WSL, Windows reaches 127.0.0.1:8765 through wslrelay.exe: when the port closed for a moment during a hub
+# restart, the relay kept accepting connections from Windows but never passed them on again, until WSL restarted.
+# systemd holds the listening socket and hands it to each hub that starts (devhubd.py takes it over).
+
+[Socket]
+ListenStream=127.0.0.1:@PORT@
+Backlog=128
+
+[Install]
+WantedBy=sockets.target
