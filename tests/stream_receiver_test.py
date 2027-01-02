@@ -81,7 +81,12 @@ class FakeProc:
 
 
 def send(pkt):
-    os.write(proc.w, struct.pack("!H", len(pkt)) + pkt)
+    """in small pieces with pauses, as a pipe from ssh delivers a big packet: the reader must wait for the rest"""
+    data = struct.pack("!H", len(pkt)) + pkt
+    for i in range(0, len(data), 7):
+        os.write(proc.w, data[i:i + 7])
+        if i % 70 == 0:
+            time.sleep(0.001)
 
 
 proc = FakeProc()

@@ -32,7 +32,7 @@ HOST = BIND
 RUN = os.environ.get("DEVHUB_RUN") or ("/tmp/devhub-%d-%d" % (os.getuid(), PORT))
 ASKPASS = os.path.join(RUN, "askpass.sh")
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-VERSION = "1.22.2"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
+VERSION = "1.22.3"  # semantic versioning; see CHANGELOG.md (raise it, add an entry, tag the commit)
 
 
 def detect_platform():
@@ -4388,13 +4388,25 @@ class StreamReceiver(threading.Thread):
         if self.port is not None:
             return self.run_udp()
         out = self.proc.stdout
+
+        def read_exact(n):
+            """n bytes, or fewer at the end of the stream: a pipe read returns what has arrived, often part of a
+            16 KB packet (taking that for the end dropped the view before its first frame)"""
+            buf = b""
+            while len(buf) < n:
+                part = out.read(n - len(buf))
+                if not part:
+                    break
+                buf += part
+            return buf
+
         try:
             while not self.stop:
-                head = out.read(2)
+                head = read_exact(2)
                 if len(head) < 2:
                     break
                 n = struct.unpack("!H", head)[0]
-                pkt = out.read(n)
+                pkt = read_exact(n)
                 if len(pkt) < n:
                     break
                 try:
@@ -4402,14 +4414,14 @@ class StreamReceiver(threading.Thread):
                 except Exception:
                     log("stream", self.dev, "bad packet", traceback.format_exc()[-300:])
         finally:
-            self.ended = True
-            if not self.stop:
+            if not self.stop:   # the reason first: whoever sees ended reads err
                 try:
                     self.proc.wait(timeout=5)
                     e = self.proc.stderr.read().decode("utf-8", "replace").strip()
                 except (subprocess.TimeoutExpired, OSError, ValueError):
                     e = ""
                 self.err = "the streamer stopped (exit %s)%s" % (self.proc.returncode, ": " + e[-200:] if e else "")
+            self.ended = True
 
     def run_udp(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -4702,7 +4714,7 @@ def r_live_start(body, q, dev):
                 lg = ""
             if s.ended:
                 raise ApiError(500, "the %s route stopped before its first frame%s" % (
-                    mode, ": " + (lg or s.err) if (lg or s.err) else ""))
+                    mode, ": " + "; ".join(x for x in (s.err, lg and "device log: " + lg) if x) if (lg or s.err) else ""))
             hint = "" if over_ssh else (" (the device may not reach this hub at %s: a hub behind NAT, such as one in WSL, "
                                         "needs Settings > Live screen over SSH)" % to[0])
             raise ApiError(500, "the %s route started but sent no frames after 8 s%s%s" % (
